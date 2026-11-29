@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# app-launcher · searchable, categorized TUI application launcher.
+# Detects availability, launches in a popup/window/split. Fast: no app is
+# initialized until selected. Nerd Font icons + descriptions.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+PATH_DIR="${1:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)}"
+
+# name|icon|category|command|description
+APPS=(
+  "lazygit||Git|lazygit|Interactive git workbench"
+  "gitui||Git|gitui|Lightweight git interface"
+  "btop||Monitoring|btop|System resource monitor"
+  "nvtop||Monitoring|nvtop|GPU monitor"
+  "k9s||Infrastructure|k9s|Kubernetes/OpenShift TUI"
+  "lazydocker||Containers|lazydocker|Container management"
+  "spf||Filesystem|spf|superfile file manager"
+  "tv||Find|tv|Television fuzzy discovery"
+  "fzf||Find|fzf|Fuzzy finder"
+  "glow||Docs|glow|Rendered markdown"
+  "tldr||Docs|tldr|Simplified man pages"
+  "just||Productivity|just|Task runner (list)"
+  "fastfetch||System|fastfetch|System information"
+  "dust||Filesystem|dust|Disk usage"
+  "btop||Monitoring|btm|bottom monitor"
+  "posting||Dev|posting|HTTP API client"
+)
+have(){ command -v "$1" >/dev/null 2>&1; }
+
+rows=()
+for a in "${APPS[@]}"; do
+  IFS='|' read -r name icon cat cmd desc <<<"$a"
+  have "$cmd" || continue
+  rows+=("${icon:-  } ${name}  [${cat}]  ${desc}"$'\t'"${name}"$'\t'"${cmd}")
+done
+((${#rows[@]})) || { echo "app-launcher: no supported apps found" >&2; exit 0; }
+
+sel="$(printf '%s\n' "${rows[@]}" | fzf --reverse --height=100% --prompt='apps ❯ ' \
+        --delimiter=$'\t' --with-nth=1 --ansi)" || exit 0
+cmd="$(printf '%s' "$sel" | cut -f3)"
+[[ -n "$cmd" ]] || exit 0
+
+# Launch in a floating popup, inheriting the project working dir.
+tmux display-popup -E -w 85% -h 85% -d "$PATH_DIR" "$cmd"

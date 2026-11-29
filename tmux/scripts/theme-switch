@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# theme-switch · apply dark/light without restarting the server.
+# Persists selection to themes/active.theme and regenerates app themes
+# when a generator is available. Never kills running apps.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+variant="${1:-}"
+case "$variant" in
+  dark|light) ;;
+  *) echo "usage: theme-switch [dark|light]" >&2; exit 2;;
+esac
+
+tmux source-file "$CONF/themes/$variant.conf" 2>/dev/null || true
+printf '%s\n' "source-file -q $CONF/themes/$variant.conf" >"$CONF/themes/active.theme"
+
+# Regenerate downstream app themes if a generator exists (non-blocking).
+if [[ -x "$CONF/scripts/theme-gen" ]]; then
+  "$CONF/scripts/theme-gen" "$variant" >/dev/null 2>&1 || true
+fi
+tmux display-message "theme: $variant"
+exit 0

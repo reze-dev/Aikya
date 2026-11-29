@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# healthcheck · actionable diagnostics for the tmux workstation.
+set -uo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+ok=0; warn=0; fail=0
+pass(){ printf '  \033[32m✓\033[0m %s\n' "$*"; ok=$((ok+1)); }
+w(){ printf '  \033[33m!\033[0m %s\n' "$*"; warn=$((warn+1)); }
+f(){ printf '  \033[31m✗\033[0m %s\n' "$*"; fail=$((fail+1)); }
+have(){ command -v "$1" >/dev/null 2>&1; }
+
+echo "tmux workstation health check"
+echo "  tmux: $(tmux -V 2>/dev/null) · server: $(tmux display-message -p '#{version}' 2>/dev/null || echo none)"
+
+echo "core"
+have tmux && pass "tmux present" || f "tmux missing"
+have fish && pass "fish $(fish --version 2>/dev/null | awk '{print $2}')" || w "fish missing (default-shell will fail)"
+have nvim && pass "nvim present" || w "nvim missing"
+have git  && pass "git present"  || w "git missing"
+
+echo "sessionizer deps"
+have fzf && pass "fzf" || f "fzf missing (sessionizer needs it)"
+have fd  && pass "fd"  || w "fd missing (project discovery degraded)"
+
+echo "clipboard"
+if have wl-copy; then pass "wl-copy (Wayland)"; elif have xsel; then pass "xsel (X11)"; else w "no clipboard provider (OSC52 only)"; fi
+
+echo "optional TUIs"
+for t in lazygit btop spf k9s glow bat eza zoxide tv fastfetch dust lazydocker; do
+  have "$t" && pass "$t" || true
+done
+
+echo "plugins"
+for p in tpm tmux-yank tmux-resurrect tmux-continuum vim-tmux-navigator; do
+  [[ -e "$HOME/.tmux/plugins/$p" ]] && pass "$p" || w "$p not installed (optional)"
+done
+
+echo "config"
+[[ -f "$CONF/tmux.conf" ]] && pass "entry config" || f "missing tmux.conf"
+for c in core terminal options keymaps navigation sessions clipboard statusline hooks plugins; do
+  [[ -f "$CONF/conf/$c.conf" ]] && pass "conf/$c.conf" || w "missing conf/$c.conf"
+done
+
+echo
+printf 'summary: %d ok, %d warnings, %d failures\n' "$ok" "$warn" "$fail"
+(( fail == 0 ))

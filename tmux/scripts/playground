@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# playground · optional visual/recreational TUI menu. Nothing runs until
+# chosen. Launches in a popup; closing the popup ends the process.
+set -euo pipefail
+have(){ command -v "$1" >/dev/null 2>&1; }
+items=()
+add(){ have "$2" && items+=("$1"$'\t'"$2"); }
+add "pipes"            pipes.sh
+add "matrix (cmatrix)" cmatrix
+add "matrix (unimatrix)" unimatrix
+add "aquarium"         asciiquarium
+add "bonsai"           cbonsai
+add "clock"            tty-clock
+add "audio spectrum"   cava
+add "image preview"    chafa
+add "system info"      fastfetch
+((${#items[@]})) || { echo "playground: no visual apps installed (see docs/TUI.md)" >&2; exit 0; }
+sel="$(printf '%s\n' "${items[@]}" | fzf --reverse --height=100% --prompt='playground ❯ ')" || exit 0
+cmd="$(printf '%s' "$sel" | cut -f2)"
+[[ -n "$cmd" ]] || exit 0
+case "$cmd" in
+  tty-clock) tmux display-popup -E -w 80% -h 80% "tty-clock -c -C 5" ;;
+  cbonsai)   tmux display-popup -E -w 80% -h 80% "cbonsai -l" ;;
+  *)         tmux display-popup -E -w 90% -h 90% "$cmd" ;;
+esac

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# keyref · searchable reference of this config's keybindings.
+# Parses `tmux list-keys` and the -N descriptions we attached.
+set -euo pipefail
+{
+  echo "tmux keybinding reference (prefix = C-Space, secondary = C-b)"
+  echo "root-table (no prefix) bindings:"
+  tmux list-keys -T root 2>/dev/null | sed 's/^/  /'
+  echo
+  echo "prefix-table bindings (with descriptions where present):"
+  tmux list-keys -T prefix 2>/dev/null | sed 's/^/  /'
+} | fzf --reverse --height=100% --prompt='keys ❯ ' --preview-window=hidden || true

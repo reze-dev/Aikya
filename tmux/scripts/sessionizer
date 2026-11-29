@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# sessionizer · fast, project-aware session create/attach.
+#
+# - Discovers projects with fd (respects .gitignore, skips heavy dirs),
+#   caches results, fuzzy-selects with fzf.
+# - Idempotent: attaching to an existing project reuses its session.
+# - Stable identity: session name = sanitized basename + short path hash,
+#   so projects with identical directory names never collide.
+# - Works inside and outside tmux. Handles spaces/Unicode/symlinks.
+#
+# Usage:
+#   sessionizer                 # pick a project (discover + create/attach)
+#   sessionizer --sessions      # switch between existing tmux sessions
+#   sessionizer --recent        # recent projects (from cache mtime order)
+#   sessionizer --refresh       # rebuild the project cache
+#   sessionizer <path>          # open a specific directory
+set -euo pipefail
+
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tmux"
+CACHE="$CACHE_DIR/projects.txt"
+CACHE_TTL="${TMUX_PROJECT_CACHE_TTL:-3600}"
+# Search roots (colon-separated). Override with TMUX_PROJECT_DIRS.
+SEARCH_DIRS="${TMUX_PROJECT_DIRS:-$HOME/Projects:$HOME/dev:$HOME/src:$HOME/code:$HOME/work:$HOME/repos:$HOME/Projects:$HOME/.config}"
+
+log() { printf '%s\n' "$*" >&2; }
+die() { log "sessionizer: $*"; exit 1; }
+
+inside_tmux() { [[ -n "${TMUX:-}" ]] && tmux list-sessions >/dev/null 2>&1; }
+
+# Stable, filesystem-safe session name from a canonical path.
+session_name_for() {
+  local path="$1" base hash
+  base="$(basename "$path")"
+  # tmux forbids . and : in session names.
+  base="$(printf '%s' "$base" | tr '.:' '--' | tr -c 'A-Za-z0-9_-' '-')"
+  [[ -n "$base" ]] || base="proj"
+  # Short stable hash of the full canonical path (disambiguates duplicates).
+  hash="$(printf '%s' "$path" | cksum | awk '{printf "%x", $1}')"
+  printf '%s-%s' "$base" "${hash:0:6}"
+}
+
+# Build the project cache (directories containing .git, or any dir).
+build_cache() {
+  mkdir -p "$CACHE_DIR"
+  local tmp; tmp="$(mktemp "$CACHE_DIR/.projects.XXXXXX")"
+  local IFS=':'
+  local -a roots=($SEARCH_DIRS)
+  unset IFS
+  local d
+  for d in "${roots[@]}"; do
+    [[ -d "$d" ]] || continue
+    # depth-limited, ignore-aware, skip heavy/sensitive trees.
+    fd --absolute-path --type d --hidden --no-ignore-vcs \
+       --exclude '.git' --exclude 'node_modules' --exclude '.cache' \
+       --exclude 'target' --exclude '.venv' --exclude 'venv' \
+       --exclude '.local' --exclude '.mozilla' \
+       --max-depth 5 . "$d" 2>/dev/null >>"$tmp" || true
+  done
+  # De-dup and canonicalize (resolves symlinks).
+  local line canon
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    canon="$(realpath "$line" 2>/dev/null)" || continue
+    printf '%s\n' "$canon"
+  done <"$tmp" | sort -u >"$CACHE"
+  rm -f "$tmp"
+}
+
+cache_is_fresh() {
+  [[ -f "$CACHE" ]] || return 1
+  local age now mtime
+  now="$(date +%s)"; mtime="$(stat -c %Y "$CACHE" 2>/dev/null || echo 0)"
+  age=$(( now - mtime ))
+  (( age < CACHE_TTL ))
+}
+
+# Preview for fzf: show git status/branch or a short listing.
+preview() {
+  local p="$1"
+  if git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    local b; b="$(git -C "$p" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '?')"
+    printf '  %s @ %s\n' "$(basename "$p")" "$b"
+    git -C "$p" --no-pager log --oneline -5 2>/dev/null | sed 's/^/    /'
+  else
+    printf '  %s\n' "$(basename "$p")"
+    ls -1 "$p" 2>/dev/null | head -15 | sed 's/^/    /'
+  fi
+}
+
+pick_sessions() {
+  tmux list-sessions -F '#{session_name}	#{session_path}' 2>/dev/null \
+    | fzf --delimiter='\t' --with-nth=1 --reverse --height=100% \
+          --prompt='session ❯ ' --preview-window=up:50% \
+          --preview='p=$(echo {} | cut -f2); tmux list-panes -t {} -a -F "#{pane_current_command} #{pane_current_path}" 2>/dev/null | head' \
+    | cut -f1
+}
+
+open_path() {
+  local path="$1"
+  [[ -d "$path" ]] || die "not a directory: $path"
+  path="$(realpath "$path")"
+  local name; name="$(session_name_for "$path")"
+
+  if inside_tmux; then
+    if tmux has-session -t "=$name" 2>/dev/null; then
+      tmux switch-client -t "=$name"
+    else
+      tmux new-session -d -s "$name" -c "$path"
+      tmux switch-client -t "=$name"
+    fi
+  else
+    if tmux has-session -t "=$name" 2>/dev/null; then
+      exec tmux attach -t "=$name"
+    else
+      exec tmux new-session -s "$name" -c "$path"
+    fi
+  fi
+}
+
+main() {
+  case "${1:-}" in
+    --sessions)
+      local s; s="$(pick_sessions)" || exit 0
+      [[ -n "$s" ]] || exit 0
+      if inside_tmux; then tmux switch-client -t "=$s"; else exec tmux attach -t "=$s"; fi
+      ;;
+    --refresh) build_cache; log "cache rebuilt: $CACHE";;
+    --recent)
+      cache_is_fresh || build_cache
+      local p; p="$(tac "$CACHE" | fzf --reverse --height=100% --prompt='recent ❯ ' \
+        --preview="$(declare -f preview); preview {}")" || exit 0
+      [[ -n "$p" ]] && open_path "$p"
+      ;;
+    --*) die "unknown option: $1";;
+    "") # interactive pick
+      cache_is_fresh || build_cache
+      local p
+      p="$(fzf --reverse --height=100% --prompt='project ❯ ' \
+            --preview="$(declare -f preview); preview {}" <"$CACHE")" || exit 0
+      [[ -n "$p" ]] && open_path "$p"
+      ;;
+    *) open_path "$1";;
+  esac
+}
+
+# Allow sourcing for tests without executing.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

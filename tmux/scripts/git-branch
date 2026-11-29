@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# git-branch · cache the active pane's git branch into @git_branch.
+# Bounded, quiet, never fails loudly. Invoked by hooks (low frequency).
+set -uo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+target="${1:-}"
+
+# Resolve pane current path (arg = "pane" id, or current active pane).
+if [[ -n "$target" && "$target" != "--set" ]]; then
+  path="$(tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null)"
+else
+  path="$(tmux display-message -p '#{pane_current_path}' 2>/dev/null)"
+fi
+[[ -n "$path" ]] || exit 0
+
+branch=""
+if command -v git >/dev/null 2>&1 && git -C "$path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  branch="$(timeout 0.3 git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null \
+            || timeout 0.3 git -C "$path" rev-parse --short HEAD 2>/dev/null)"
+fi
+
+# Only write when changed to avoid needless status redraws.
+current="$(tmux show-options -gqv @git_branch 2>/dev/null)"
+if [[ "$current" != "$branch" ]]; then
+  if [[ -n "$branch" ]]; then
+    tmux set-option -g @git_branch "$branch"
+  else
+    tmux set-option -gu @git_branch
+  fi
+fi
+exit 0

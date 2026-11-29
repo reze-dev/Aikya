@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# OpenSSH resolves aliases, user names, ports and jump hosts as usual.
+read -r -p 'SSH destination (alias or user@host): ' destination || exit
+[[ -n $destination && $destination != -* && $destination != *[[:space:]]* ]] || exit 1
+exec ssh -- "$destination"

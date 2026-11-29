@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# workspace · declarative, project-aware window layouts.
+#
+# Reads layouts/<kind>.conf (lines: "window-name | optional-command").
+# Opens windows in the CURRENT session with the project cwd. NEVER
+# auto-runs build/test/deploy commands — those stay manual in each shell.
+#
+# Usage:  workspace [general|go|python|rust|cpp|infra|monitor] [path]
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+KIND="${1:-general}"
+PATH_DIR="${2:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)}"
+[[ -d "$PATH_DIR" ]] || { echo "workspace: not a dir: $PATH_DIR" >&2; exit 1; }
+PATH_DIR="$(realpath "$PATH_DIR")"
+LAYOUT="$CONF/layouts/$KIND.conf"
+[[ -f "$LAYOUT" ]] || { echo "workspace: unknown layout '$KIND' (see $CONF/layouts)" >&2; exit 2; }
+
+cur_session="$(tmux display-message -p '#S')"
+first=""
+while IFS= read -r line; do
+  # strip comments/blank
+  [[ -z "${line// }" || "$line" == \#* ]] && continue
+  name="${line%%|*}"; cmd="${line#*|}"
+  name="$(printf '%s' "$name" | sed 's/^ *//; s/ *$//')"
+  cmd="$(printf '%s' "$cmd" | sed 's/^ *//; s/ *$//')"
+  [[ -n "$name" ]] || continue
+  [[ -z "$first" ]] && first="$name"
+  if tmux list-windows -t "$cur_session" -F '#W' | grep -qxF "$name"; then
+    continue
+  fi
+  if [[ -n "$cmd" ]]; then
+    tmux new-window -t "$cur_session" -n "$name" -c "$PATH_DIR" "$cmd"
+  else
+    tmux new-window -t "$cur_session" -n "$name" -c "$PATH_DIR"
+  fi
+done <"$LAYOUT"
+
+tmux select-window -t "$cur_session:$first" 2>/dev/null || true
+echo "workspace: $KIND layout ready in $cur_session ($PATH_DIR)" >&2
