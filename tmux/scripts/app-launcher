@@ -4,6 +4,8 @@
 # initialized until selected. Nerd Font icons + descriptions.
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_theme-env.sh"
 PATH_DIR="${1:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)}"
 
 # name|icon|category|command|description

@@ -65,21 +65,31 @@ matching static palette. If you switch Base46 to a different family, update
 `themes/dark.conf`/`light.conf` (or extend `theme-gen`) — there is no circular
 dependency.
 
-### App theme adapters (honest status)
+### App theme adapters (implemented)
 
-- **tmux** — native, live (this config).
-- **Neovim** — Base46 (separate, already configured).
-- **fzf / bat / eza / glow / k9s / btop / lazygit / superfile** — each has a
-  different schema. `theme-gen` provides the shared `palette.env`; wiring each
-  app is app-specific and intentionally not faked here. Documented next steps:
-  - fzf: `FZF_DEFAULT_OPTS` from `palette.env` (live per shell).
-  - bat: custom `.tmTheme` (restart).
-  - btop: `btop.conf` color_theme (restart).
-  - k9s: skin YAML (restart).
-  - lazygit: `gui.theme` config (restart).
-  - superfile: theme config (restart).
-- **Live vs restart:** tmux live; most TUIs require relaunch. Theme switching
-  never kills running apps.
+`scripts/theme-gen <variant>` emits deterministic adapters from the palette:
+
+| App | Artifact | Applied |
+|-----|----------|---------|
+| tmux | native options | live (`theme-switch`) |
+| fzf | `$XDG_CACHE_HOME/tmux/adapters/fzf.sh` + `.fish` | sourced by our fzf scripts; opt-in for your shell |
+| bat | `adapters/tmux-<variant>.tmTheme` → `~/.config/bat/themes/` | `bat cache --build` runs automatically |
+| btop | `adapters/btop.theme` | copy to `~/.config/btop/themes/` and select |
+| Neovim | Base46 (separate) | its own theme picker |
+
+Our interactive helpers (`sessionizer`, `app-launcher`, `keyref`,
+`playground`, `dashboard`) source `scripts/_theme-env.sh`, which reads
+`palette.env` and exports `FZF_DEFAULT_OPTS` (+ `BAT_THEME` when installed).
+To theme fzf globally in Fish, add to `config.fish`:
+
+```fish
+test -f ~/.cache/tmux/adapters/fzf.fish; and source ~/.cache/tmux/adapters/fzf.fish
+```
+
+Remaining adapters (k9s skin, lazygit theme, superfile theme) each use a
+different schema; they are not faked. They can consume `palette.env` the same
+way. Most TUIs require a relaunch to pick up a new theme; tmux switches live
+and never kills running apps.
 
 ## Terminal graphics
 

@@ -4,6 +4,8 @@
 # Dismiss with any key (fzf acts as the pager/navigation layer).
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_theme-env.sh"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tmux/projects.txt"
 
 echo "  󰆍  tmux workstation"

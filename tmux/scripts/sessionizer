@@ -17,6 +17,8 @@
 set -euo pipefail
 
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_theme-env.sh"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tmux"
 CACHE="$CACHE_DIR/projects.txt"
 CACHE_TTL="${TMUX_PROJECT_CACHE_TTL:-3600}"

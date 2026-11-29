@@ -2,6 +2,9 @@
 # playground · optional visual/recreational TUI menu. Nothing runs until
 # chosen. Launches in a popup; closing the popup ends the process.
 set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_theme-env.sh"
 have(){ command -v "$1" >/dev/null 2>&1; }
 items=()
 add(){ have "$2" && items+=("$1"$'\t'"$2"); }

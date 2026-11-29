@@ -26,9 +26,20 @@ Validate and inspect:
 
 ```bash
 ~/.config/tmux/scripts/healthcheck        # dependency + config diagnostics
-~/.config/tmux/tests/smoke-test.sh        # isolated-socket smoke test
+~/.config/tmux/tests/run-all.sh           # all isolated-socket test suites
 N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 ```
+
+### Test suites (all isolated sockets)
+
+| Suite | Covers |
+|-------|--------|
+| `smoke-test` | config load, reload idempotency, prefix, cwd, themes |
+| `workflow-test` | session identity/collisions/symlinks, workspace idempotency |
+| `persistence-test` | resurrect save → kill → restore (names, layout, cwd, no replay) |
+| `integration-test` | multi-client attach, nested tmux, server isolation |
+| `copy-test` | copy-mode selection, Unicode/multiline buffers, OSC52 |
+| `theme-test` | fzf/bat/btop adapters, determinism, light/dark |
 
 ## Layout
 
@@ -53,7 +64,7 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 ├── scripts/             # small, auditable helpers (bash, strict mode)
 ├── layouts/             # declarative workspace layouts
 ├── benchmarks/bench.sh  # isolated-socket benchmark harness
-├── tests/smoke-test.sh  # automated smoke tests (isolated socket)
+├── tests/               # run-all + smoke/workflow/persistence/integration/copy/theme
 └── docs/                # architecture, workflows, performance, etc.
 ```
 

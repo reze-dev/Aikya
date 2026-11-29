@@ -2,6 +2,9 @@
 # keyref · searchable reference of this config's keybindings.
 # Parses `tmux list-keys` and the -N descriptions we attached.
 set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_theme-env.sh"
 {
   echo "tmux keybinding reference (prefix = C-Space, secondary = C-b)"
   echo "root-table (no prefix) bindings:"
