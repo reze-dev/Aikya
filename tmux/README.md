@@ -79,6 +79,8 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 | [docs/PLUGINS.md](docs/PLUGINS.md) | plugin inventory + justification |
 | [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | sessions, workspaces, dev flows |
 | [docs/REMOTE.md](docs/REMOTE.md) | SSH, nested tmux, clipboard |
+| [docs/FISH.md](docs/FISH.md) | Fish shell integration |
+| [docs/TERMINAL.md](docs/TERMINAL.md) | terminal capabilities & fallbacks |
 | [docs/TUI.md](docs/TUI.md) | app ecosystem, launcher, dashboard, themes |
 
 ## Rollback
