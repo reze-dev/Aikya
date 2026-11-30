@@ -3,7 +3,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fail=0
-for t in smoke-test workflow-test persistence-test integration-test copy-test theme-test; do
+for t in smoke-test workflow-test persistence-test integration-test copy-test nvim-nav-test popup-test theme-test; do
   echo "══════════ $t ══════════"
   if bash "$HERE/$t.sh"; then :; else fail=$((fail+1)); fi
   echo

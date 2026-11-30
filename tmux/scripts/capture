@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# capture · write real terminal captures of the tmux UI to docs/evidence.
+#
+# A nested client runs inside an outer tmux pane; capturing the outer pane
+# therefore captures the inner client's full screen *including its statusline*
+# with ANSI colors. Both servers are isolated; the live server is untouched.
+#
+# Usage: scripts/capture [output-dir]
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+OUT="${1:-$CONF/docs/evidence}"
+SO="capo_$$"; SI="capi_$$"
+TMP="$(mktemp -d /tmp/opencode/capture.XXXXXX)"
+cleanup(){
+  tmux -L "$SO" kill-server 2>/dev/null || true
+  tmux -L "$SI" kill-server 2>/dev/null || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+mkdir -p "$OUT" "$TMP/project"
+
+cat >"$TMP/project/sample.go" <<'EOF'
+package main
+
+import "fmt"
+
+// greet returns a Rose Pine flavored greeting.
+func greet(name string) string {
+	return fmt.Sprintf("hello, %s", name)
+}
+
+func main() {
+	fmt.Println(greet("tmux"))
+}
+EOF
+
+# Inner session: a bat-rendered source file, so the capture shows both the
+# app theme and the tmux chrome. The shell stays alive after bat.
+tmux -L "$SI" -f "$CONF/tmux.conf" new-session -d -s capture -c "$TMP/project" -x 120 -y 30
+tmux -L "$SI" set -g automatic-rename off
+idx="$(tmux -L "$SI" display -p -t capture '#{window_index}')"
+tmux -L "$SI" rename-window -t "capture:$idx" editor
+tmux -L "$SI" send-keys -t capture \
+  "clear; bat --theme tmux-dark --style=numbers,header --color=always sample.go; sleep 600" Enter
+sleep 1.0
+
+# Outer server: one pane hosting a real inner client, no outer chrome.
+tmux -L "$SO" -f /dev/null new-session -d -s outer -x 120 -y 30 \
+  "tmux -L $SI attach -t capture"
+sleep 1.5
+tmux -L "$SO" set -g status off
+
+tmux -L "$SI" source-file "$CONF/themes/dark.conf"
+sleep 0.5
+tmux -L "$SO" capture-pane -p -e -t outer >"$OUT/session-dark.ansi"
+tmux -L "$SO" capture-pane -p -t outer >"$OUT/session-dark.txt"
+
+tmux -L "$SI" source-file "$CONF/themes/light.conf"
+tmux -L "$SI" send-keys -t capture C-c
+sleep 0.3
+tmux -L "$SI" send-keys -t capture \
+  "clear; bat --theme tmux-light --style=numbers,header --color=always sample.go; sleep 600" Enter
+sleep 1.0
+tmux -L "$SO" capture-pane -p -e -t outer >"$OUT/session-light.ansi"
+tmux -L "$SO" capture-pane -p -t outer >"$OUT/session-light.txt"
+
+echo "captured:"
+for f in "$OUT"/session-*.ansi "$OUT"/session-*.txt; do
+  printf '  %s (%s bytes)\n' "$f" "$(wc -c <"$f")"
+done

@@ -75,7 +75,17 @@ dependency.
 | fzf | `$XDG_CACHE_HOME/tmux/adapters/fzf.sh` + `.fish` | sourced by our fzf scripts; opt-in for your shell |
 | bat | `adapters/tmux-<variant>.tmTheme` → `~/.config/bat/themes/` | `bat cache --build` runs automatically |
 | btop | `adapters/btop.theme` | copy to `~/.config/btop/themes/` and select |
+| k9s | `adapters/k9s-skin.yaml` → `~/.config/k9s/skins/tmux-<variant>.yaml` | `k9s.ui.skin` written when config is absent/ours; next launch |
+| lazygit | `adapters/lazygit-theme.yml` → `~/.config/lazygit/config.yml` | written when config is absent/ours; next launch |
+| superfile | `adapters/superfile-theme.toml` → `~/.config/superfile/theme/tmux-<variant>.toml` | `theme =` written when config is absent/ours; next launch |
 | Neovim | Base46 (separate) | its own theme picker |
+
+k9s, lazygit and superfile configs are only replaced when the file is absent
+or begins with `# managed by tmux theme-gen`; an unmanaged user config is never
+clobbered (theme files are still installed additively). `tests/theme-test.sh`
+enforces this with a temporary `XDG_CONFIG_HOME`. The generated superfile
+config sets `ignore_missing_fields = true`, superfile's supported way to run a
+partial managed config.
 
 Our interactive helpers (`sessionizer`, `app-launcher`, `keyref`,
 `playground`, `dashboard`) source `scripts/_theme-env.sh`, which reads
@@ -86,10 +96,9 @@ To theme fzf globally in Fish, add to `config.fish`:
 test -f ~/.cache/tmux/adapters/fzf.fish; and source ~/.cache/tmux/adapters/fzf.fish
 ```
 
-Remaining adapters (k9s skin, lazygit theme, superfile theme) each use a
-different schema; they are not faked. They can consume `palette.env` the same
-way. Most TUIs require a relaunch to pick up a new theme; tmux switches live
-and never kills running apps.
+All bundled TUI adapters are generated from the same palette. Most TUIs
+require a relaunch to pick up a new theme; tmux and our fzf popups switch live
+and never kill running apps.
 
 ## Terminal graphics
 

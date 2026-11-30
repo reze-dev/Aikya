@@ -1,0 +1,30 @@
+     File: sample.go
+   1 package main
+   2
+   3 import "fmt"
+   4
+   5 // greet returns a Rose Pine flavored greeting.
+   6 func greet(name string) string {
+   7     return fmt.Sprintf("hello, %s", name)
+   8 }
+   9
+  10 func main() {
+  11     fmt.Println(greet("tmux"))
+  12 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 󰆍 capture project  1 editor                                                                              Yuuki   10:53

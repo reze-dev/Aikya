@@ -39,7 +39,9 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 | `persistence-test` | resurrect save → kill → restore (names, layout, cwd, no replay) |
 | `integration-test` | multi-client attach, nested tmux, server isolation |
 | `copy-test` | copy-mode selection, Unicode/multiline buffers, OSC52 |
-| `theme-test` | fzf/bat/btop adapters, determinism, light/dark |
+| `nvim-nav-test` | Neovim split ↔ tmux pane routing (C-h/j/k/l), edge vs internal |
+| `popup-test` | display-popup execution, cwd, client/session safety |
+| `theme-test` | fzf/bat/btop/k9s/lazygit/superfile adapters, determinism, no-clobber |
 
 ## Layout
 
@@ -63,8 +65,10 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 │   └── light.conf       # Rose Pine Dawn
 ├── scripts/             # small, auditable helpers (bash, strict mode)
 ├── layouts/             # declarative workspace layouts
-├── benchmarks/bench.sh  # isolated-socket benchmark harness
-├── tests/               # run-all + smoke/workflow/persistence/integration/copy/theme
+├── benchmarks/bench.sh  # isolated-socket startup/reload benchmark
+├── benchmarks/idle.sh   # idle CPU + RSS (detached/attached)
+├── tests/               # run-all + 8 isolated-socket suites
+├── docs/evidence/       # real ANSI terminal captures (dark/light)
 └── docs/                # architecture, workflows, performance, etc.
 ```
 
@@ -93,6 +97,7 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 | [docs/FISH.md](docs/FISH.md) | Fish shell integration |
 | [docs/TERMINAL.md](docs/TERMINAL.md) | terminal capabilities & fallbacks |
 | [docs/TUI.md](docs/TUI.md) | app ecosystem, launcher, dashboard, themes |
+| [docs/evidence/](docs/evidence/) | real ANSI terminal captures (dark/light) |
 
 ## Rollback
 
