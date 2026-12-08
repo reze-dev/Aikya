@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# kitty-shell · ordinary Kitty launch wrapper.
+#
+# Only a plain local interactive launch is wrapped. Explicit commands,
+# non-TTY/stdio use, nested tmux and SSH sessions bypass straight to Fish.
+#
+# For a plain launch:
+#   - if the cwd exactly matches an existing session's canonical path, attach
+#     that session (no editor, no new project);
+#   - otherwise reuse/create the shell-only HOME runway.
+# On detach the window returns to a normal interactive Fish prompt.
+set -u
+
+# Standalone and bypass invocations always use the explicit system shell.
+SHELL_BIN=/usr/bin/fish
+[[ -x "$SHELL_BIN" ]] || SHELL_BIN=/usr/bin/bash
+
+bypass() {
+  # Test seam: report a bypass instead of starting an interactive shell.
+  if [[ "${KITTY_SHELL_DRY_RUN:-0}" == "1" ]]; then
+    printf 'bypass\n'
+    exit 0
+  fi
+  exec "$SHELL_BIN" "$@"
+}
+
+# Explicit command: never wrap.
+(($# > 0)) && bypass "$@"
+# Non-interactive stdio: never wrap.
+[[ ! -t 0 || ! -t 1 ]] && bypass
+# Nested tmux or SSH: never wrap.
+[[ -n "${TMUX:-}" ]] && bypass
+[[ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]] && bypass
+
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+SESSIONIZER="$CONF/scripts/sessionizer"
+[[ -x "$SESSIONIZER" ]] || bypass
+
+# Test hook: resolve and print the attach target without attaching. A failed
+# resolution reports the same Fish bypass the real path would take.
+if [[ "${KITTY_SHELL_DRY_RUN:-0}" == "1" ]]; then
+  if ! "$SESSIONIZER" --startup "$PWD"; then
+    printf 'bypass\n'
+  fi
+  exit 0
+fi
+
+target=""
+if target="$("$SESSIONIZER" --startup "$PWD" 2>/dev/null)" && [[ -n "$target" ]]; then
+  tmux attach -t "=$target" || true
+else
+  # Resolution failed (for example tmux is unavailable): stay a normal shell.
+  bypass
+fi
+
+# Detached or attach failed: return to a normal interactive shell instead of
+# closing the Kitty window.
+exec "$SHELL_BIN"

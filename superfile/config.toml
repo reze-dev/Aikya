@@ -1,0 +1,4 @@
+# managed by tmux theme-gen
+theme = "tmux-dark"
+ignore_missing_fields = true
+cd_on_quit = true

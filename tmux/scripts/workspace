@@ -9,15 +9,21 @@
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 KIND="${1:-general}"
-PATH_DIR="${2:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)}"
+target=()
+if [[ "${2:-}" == --pane ]]; then
+  target=(-t "${3:?missing pane ID}")
+  PATH_DIR="$(tmux display-message -p "${target[@]}" '#{pane_current_path}')"
+else
+  PATH_DIR="${2:-$(tmux display-message -p '#{pane_current_path}')}"
+fi
 [[ -d "$PATH_DIR" ]] || { echo "workspace: not a dir: $PATH_DIR" >&2; exit 1; }
 PATH_DIR="$(realpath "$PATH_DIR")"
 LAYOUT="$CONF/layouts/$KIND.conf"
 [[ -f "$LAYOUT" ]] || { echo "workspace: unknown layout '$KIND' (see $CONF/layouts)" >&2; exit 2; }
 
-cur_session="$(tmux display-message -p '#S')"
+cur_session="$(tmux display-message -p "${target[@]}" '#{session_id}')"
 first=""
-while IFS= read -r line; do
+while IFS= read -r line || [[ -n "$line" ]]; do
   # strip comments/blank
   [[ -z "${line// }" || "$line" == \#* ]] && continue
   name="${line%%|*}"; cmd="${line#*|}"
@@ -29,9 +35,9 @@ while IFS= read -r line; do
     continue
   fi
   if [[ -n "$cmd" ]]; then
-    tmux new-window -t "$cur_session" -n "$name" -c "$PATH_DIR" "$cmd"
+    tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR" "$cmd"
   else
-    tmux new-window -t "$cur_session" -n "$name" -c "$PATH_DIR"
+    tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR"
   fi
 done <"$LAYOUT"
 

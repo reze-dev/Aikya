@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# probe-pid · candidate bounded headless RPC peer-PID probe for integration.
+#
+# Usage:
+#   probe-pid SOCKET [TIMEOUT_SECONDS]
+#
+# Replaces `nvim --server "$sock" --remote-expr 'getpid()'` with an explicit
+# headless Lua RPC client under a hard caller deadline and stdin </dev/null.
+# Fails closed without ANSI stripping or TUI fallback.
+set -euo pipefail
+
+sock="${1:-}"
+timeout_s="${2:-3}"
+probe_lua="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/editor-pid.lua"
+
+[[ -n "$sock" && -S "$sock" && ! -L "$sock" ]] || exit 1
+[[ "$timeout_s" =~ ^[0-9]+([.][0-9]+)?$ ]] || exit 2
+[[ -f "$probe_lua" && ! -L "$probe_lua" ]] || exit 2
+
+timeout_bin="$(command -v timeout 2>/dev/null || true)"
+[[ -n "$timeout_bin" ]] || exit 2
+
+out="$("$timeout_bin" "$timeout_s" nvim --headless -u NONE -i NONE -l "$probe_lua" "$sock" </dev/null 2>/dev/null)" || exit $?
+out="${out//$'\r'/}"
+out="${out//$'\n'/}"
+[[ "$out" =~ ^[1-9][0-9]*$ ]] || exit 1
+printf '%s\n' "$out"

@@ -1,0 +1,11 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Editor / OS temp files
+*.swp
+*.swo
+*.un~
+.netrwhist
+.DS_Store
+*.log

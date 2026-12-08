@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# palette · shared, non-destructive FZF command palette.
+#
+# Modes: menu (default), file, project, session, git, process, ssh, config,
+# notes. Path discovery uses NUL separators and selected paths are passed as
+# absolute argv data to the designated editor. There is no eval and no shell
+# command built from a filename.
+#
+# Cancellation (fzf exit 130) and missing optional tools are successful
+# no-ops. The origin pane is never inferred from the popup's active pane:
+# callers pass PALETTE_PANE (or TMUX_ORIGIN_PANE); TMUX_PANE is accepted only
+# when it was set by a real tmux client.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+
+note() { printf 'palette: %s\n' "$*" >&2; }
+die() { note "$*"; exit 2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+mode="${1:-menu}"
+[[ "$mode" == --* ]] && mode=menu
+
+# Explicit origin only. Never ask tmux for the "active" pane.
+pane="${PALETTE_PANE:-${TMUX_ORIGIN_PANE:-}}"
+if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+  pane="$TMUX_PANE"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+cwd="$PWD"
+if [[ -n "$pane" ]]; then
+  resolved="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"
+  [[ -n "$resolved" && -d "$resolved" ]] && cwd="$resolved"
+fi
+
+run_fzf_newline() {
+  : >"$fzf_out"
+  fzf "${fzf_common[@]}" "$@" >"$fzf_out" || true
+}
+
+read_nul_items() {
+  selected=()
+  mapfile -d '' selected <"$fzf_out" || true
+}
+
+open_files() {
+  (($#)) || return 0
+  local args=(--focus)
+  [[ -n "$pane" ]] && args+=(--pane "$pane")
+  "$CONF/scripts/editor" "${args[@]}" -- "$@" \
+    || note "editor failed; files were not opened"
+}
+
+mode_file() {
+  have fd || { note "fd is not installed"; return 0; }
+  local preview=()
+  if have bat; then
+    preview=(--preview 'bat --color=always --style=numbers --line-range=:200 -- {}' --preview-window 'right,55%,border-rounded')
+  fi
+  : >"$fzf_out"
+  fd --absolute-path --type f --hidden --exclude .git --exclude node_modules \
+     --exclude target --exclude .cache --print0 . "$cwd" 2>/dev/null \
+    | fzf --read0 --print0 --multi "${fzf_common[@]}" \
+          --prompt='file ❯ ' "${preview[@]}" >"$fzf_out" || true
+  read_nul_items
+  open_files "${selected[@]}"
+}
+
+mode_project() {
+  [[ -x "$CONF/scripts/sessionizer" ]] || { note "sessionizer missing"; return 0; }
+  "$CONF/scripts/sessionizer" || true
+}
+
+mode_session() {
+  [[ -x "$CONF/scripts/sessionizer" ]] || { note "sessionizer missing"; return 0; }
+  "$CONF/scripts/sessionizer" --sessions || true
+}
+
+mode_git() {
+  have git || { note "git is not installed"; return 0; }
+  git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+    note "not a git repository: $cwd"; return 0
+  }
+  run_fzf_newline --prompt='git ❯ ' --header='read-only views (no mutations)' <<'EOF'
+status	Show working tree status
+diff	Show unstaged diff
+staged	Show staged diff
+log	Show recent history
+branch	Show local branches
+EOF
+  local action pager=cat
+  action="$(cut -f1 "$fzf_out")"
+  have less && pager='less -R'
+  case "$action" in
+    status) git -C "$cwd" --no-pager status -sb | $pager ;;
+    diff)   git -C "$cwd" --no-pager diff --stat | $pager ;;
+    staged) git -C "$cwd" --no-pager diff --cached --stat | $pager ;;
+    log)    git -C "$cwd" --no-pager log --oneline --graph --decorate -30 | $pager ;;
+    branch) git -C "$cwd" --no-pager branch -vv | $pager ;;
+    *) return 0 ;;
+  esac
+}
+
+mode_process() {
+  have ps || { note "ps is not installed"; return 0; }
+  run_fzf_newline --prompt='process ❯ ' --header='read-only (sorted by CPU)' \
+    --preview='ps -p {1} -o pid=,user=,comm=,%cpu=,%mem=,etime=,args=' \
+    --preview-window='down,40%' \
+    <<<"$(ps -eo pid=,user=,comm=,%cpu=,%mem= --sort=-%cpu 2>/dev/null | head -n 60)"
+  local pid pager=cat
+  pid="$(awk '{print $1}' "$fzf_out")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  have less && pager='less -R'
+  ps -p "$pid" -o pid=,user=,comm=,%cpu=,%mem=,etime=,args= 2>/dev/null | $pager
+}
+
+# Extract concrete Host aliases. Inline comments are stripped, Host= is
+# accepted, and wildcard/negated patterns are skipped. Leading '-'/'+' is
+# rejected again at connect time so ssh can never treat a host as an option.
+ssh_hosts() {
+  awk '
+    function emit(s, n, a, i) {
+      n = split(s, a, /[ \t]+/)
+      for (i = 1; i <= n; i++) {
+        if (a[i] == "") continue
+        if (a[i] ~ /[*?!]/) continue
+        if (a[i] ~ /^[-+]/) continue
+        print a[i]
+      }
+    }
+    {
+      line = $0
+      sub(/#.*/, "", line)
+      gsub(/^[ \t]+|[ \t]+$/, "", line)
+      if (line == "") next
+      low = tolower(line)
+      if (low ~ /^host[ \t]*=/) {
+        sub(/^[^=]*=/, "", line)
+        emit(line)
+      } else if (low ~ /^host[ \t]/) {
+        sub(/^[Hh][Oo][Ss][Tt][ \t]+/, "", line)
+        emit(line)
+      }
+    }
+  ' "$1"
+}
+
+mode_ssh() {
+  local cfg="$HOME/.ssh/config"
+  [[ -r "$cfg" ]] || { note "no readable ~/.ssh/config"; return 0; }
+  local hosts
+  hosts="$(ssh_hosts "$cfg" | sort -u)"
+  [[ -n "$hosts" ]] || { note "no concrete SSH hosts"; return 0; }
+  run_fzf_newline --prompt='ssh ❯ ' --header='connect explicitly (Enter)' <<<"$hosts"
+  local host
+  host="$(head -n1 "$fzf_out")"
+  # A host must begin with an unreserved character, never '-' or '+'.
+  [[ "$host" =~ ^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$ ]] || return 0
+  ssh -- "$host"
+}
+
+mode_config() {
+  local candidates=(
+    "$HOME/.config/kitty/kitty.conf"
+    "$HOME/.config/tmux/tmux.conf"
+    "$HOME/.config/fish/config.fish"
+    "$HOME/.config/starship.toml"
+    "$HOME/.config/nushell/config.nu"
+    "$HOME/.config/nvim/init.lua"
+    "$HOME/.config/superfile/config.toml"
+    "$CONF/docs/WORKFLOWS.md"
+  )
+  local files=() f
+  for f in "${candidates[@]}"; do
+    [[ -f "$f" ]] && files+=("$f")
+  done
+  ((${#files[@]})) || { note "no known config files"; return 0; }
+  : >"$fzf_out"
+  printf '%s\0' "${files[@]}" | fzf --read0 --print0 "${fzf_common[@]}" \
+    --prompt='config ❯ ' --preview 'bat --color=always --style=plain --line-range=:120 -- {}' \
+    --preview-window 'right,55%,border-rounded' >"$fzf_out" || true
+  read_nul_items
+  open_files "${selected[@]}"
+}
+
+# Notes stay strictly opt-in and read-only here. Creating a note atomically is
+# a separate concern; a palette is not allowed to race or follow a symlink.
+mode_notes() {
+  local notes="${NOTES_DIR:-}"
+  if [[ -z "$notes" || ! -d "$notes" ]]; then
+    note "notes are opt-in: set NOTES_DIR to an existing local vault"
+    return 0
+  fi
+  have fd || { note "fd is not installed"; return 0; }
+  local list=()
+  while IFS= read -r -d '' f || [[ -n "$f" ]]; do
+    list+=("$f")
+  done < <(fd --absolute-path --type f --extension md --print0 . "$notes" 2>/dev/null || true)
+  ((${#list[@]})) || { note "no markdown notes in $notes"; return 0; }
+  : >"$fzf_out"
+  printf '%s\0' "${list[@]}" | fzf --read0 --print0 "${fzf_common[@]}" \
+    --prompt='note ❯ ' --preview 'bat --color=always --style=plain --line-range=:120 -- {}' \
+    --preview-window 'right,55%,border-rounded' >"$fzf_out" || true
+  read_nul_items
+  open_files "${selected[@]}"
+}
+
+mode_menu() {
+  run_fzf_newline --prompt='palette ❯ ' --header='non-destructive workstation palette' <<'EOF'
+file	Find a file and open it in the editor
+project	Create or resume a project session
+session	Switch to a running tmux session
+git	Read-only git views for this project
+process	Inspect a process
+ssh	Connect to a concrete SSH host
+config	Open a workstation config file
+notes	Local opt-in notes (NOTES_DIR)
+EOF
+  local sel
+  sel="$(cut -f1 "$fzf_out")"
+  case "$sel" in
+    file|project|session|git|process|ssh|config|notes) "$0" "$sel" ;;
+    *) exit 0 ;;
+  esac
+}
+
+# Testable, non-interactive seam.
+if [[ "$mode" == ssh-hosts ]]; then
+  ssh_hosts "${2:?config path required}"
+  exit 0
+fi
+
+# FZF needs an interactive terminal. A non-TTY invocation is a safe no-op.
+if [[ "${PALETTE_ASSUME_TTY:-0}" != "1" ]]; then
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    note "needs an interactive terminal; nothing changed"
+    exit 0
+  fi
+fi
+have fzf || { note "fzf is not installed; nothing changed"; exit 0; }
+
+root="$(integration_runtime_root)" || die "cannot create private runtime directory"
+fzf_common=(--height=100% --reverse --border=rounded --info=inline --cycle)
+fzf_out="$(mktemp "$root/palette-out.XXXXXX")" || die "cannot create temp file"
+trap 'rm -f -- "$fzf_out"' EXIT
+
+case "$mode" in
+  menu)    mode_menu ;;
+  file)    mode_file ;;
+  project) mode_project ;;
+  session) mode_session ;;
+  git)     mode_git ;;
+  process) mode_process ;;
+  ssh)     mode_ssh ;;
+  ssh-hosts) ssh_hosts "${2:?config path required}" ;; # testable seam
+  config)  mode_config ;;
+  notes)   mode_notes ;;
+  *) die "unknown mode: $mode" ;;
+esac

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# spf-cd · safely read the directory Superfile last visited.
+#
+# Superfile's native cd_on_quit feature writes a tiny shell snippet such as
+#     cd '/path/with spaces'
+# to its lastdir file. The old Fish wrapper sourced that file. We never do:
+# this helper accepts only that exact shape, parses it as data with shlex,
+# requires an absolute existing directory, and prints the path.
+#
+# Usage: spf-cd [LASTDIR_FILE]
+# With no argument, ask Superfile for the path of its lastdir file.
+set -euo pipefail
+
+file="${1:-}"
+if [[ -z "$file" ]]; then
+  command -v spf >/dev/null 2>&1 || exit 0
+  file="$(spf path-list --lastdir-file 2>/dev/null || true)"
+fi
+
+[[ -n "$file" && "$file" == /* && -f "$file" && ! -L "$file" ]] || exit 0
+# Bound the input: a legitimate snippet is one short line.
+[[ "$(wc -c <"$file")" -le 8192 ]] || exit 0
+
+line="$(cat -- "$file")"
+exec python3 - "$line" <<'PY'
+import os
+import shlex
+import sys
+
+raw = sys.argv[1].strip()
+try:
+    parts = shlex.split(raw)
+except ValueError:
+    sys.exit(2)
+if len(parts) != 2 or parts[0] != "cd":
+    sys.exit(2)
+path = parts[1]
+if not path.startswith("/") or not os.path.isdir(path):
+    sys.exit(2)
+sys.stdout.write(path)
+PY

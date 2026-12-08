@@ -1,68 +1,53 @@
-# Workflows
+# Daily workflow in Kitty, Fish, tmux and Neovim
 
-## Sessions are project workspaces
+## Open a project
 
-- `prefix f` opens the **sessionizer**: fuzzy project discovery via `fd`
-  (respects `.gitignore`, depth-limited, skips `node_modules`, `target`,
-  `.venv`, caches, etc.), cached at `$XDG_CACHE_HOME/tmux/projects.txt`
-  (TTL 1h, override `TMUX_PROJECT_CACHE_TTL`, roots via `TMUX_PROJECT_DIRS`).
-- Selecting a project **creates or reuses** a session. Reuse is idempotent.
-- Session name = sanitized basename + short hash of the canonical path, so
-  `~/work/api` and `~/personal/api` are distinct sessions.
-- Symlinks resolve to one canonical session.
-- Works inside and outside tmux (switch-client vs attach).
+Open Kitty and run this at the Fish prompt to try one of your projects.
 
-```bash
-scripts/sessionizer                # pick a project
-scripts/sessionizer --sessions     # switch existing sessions
-scripts/sessionizer --recent       # recent projects
-scripts/sessionizer --refresh      # rebuild cache
-scripts/sessionizer /path/to/proj  # open a specific dir
+```fish
+dev ~/Projects/go-hello
 ```
 
-### Cleanup
-Sessions are never auto-destroyed while processes run. Remove explicitly:
-`prefix X` (confirm) or `tmux kill-session -t <name>`. To close only empty
-sessions: `tmux list-sessions -F '#{session_name} #{session_windows}'` and
-review before killing.
+On the first visit, tmux opens Neovim's dashboard in window 1 (`nvim`) and a Fish prompt in window 2 (`shell`). Both start in the directory you chose. Later visits resume the active window, even if you left a test or server running. Each directory has its own session. Symlinks to the same directory share a session.
 
-## Workspaces / layouts
+| From Fish | Action |
+| --- | --- |
+| `dev` | Open the current directory. Run it from the project root to keep one session per project. |
+| `dev DIRECTORY` | Open a specific directory. Use Tab to complete the path. |
+| `dev --pick` | Type part of a directory name, use the preview to identify it, then press Enter. Esc cancels. |
+| `dev --sessions` | Choose a running session. |
+| `dev --refresh` | Rebuild the directory list after adding a project. |
+| `dev --guide` | Open this guide. Press `q` to close it. |
 
-`prefix w` opens the layout menu for the current pane's directory. Layouts are
-declarative files in `layouts/`:
+**Kitty shortcut.** Press `Ctrl+Shift+F12` to start the picker in a new tab. Detaching from that tab closes it and leaves the project running in tmux. When you start with `dev` at a Fish prompt, detaching returns you to that prompt. Reload Kitty once with `Ctrl+Shift+F5` if it was already open when these settings were installed. In an existing tmux server, use `prefix r` to reload the bindings.
 
-```
-name | optional-command
-```
+## Edit, test, review and resume
 
-`scripts/workspace <kind> [path]` opens only missing windows (idempotent),
-with the project cwd, and **never auto-runs** build/test/deploy/ssh. Commands
-shown in layouts are hints; you run them yourself in the created shell.
+Here **prefix** means press and release `Ctrl+Space` (or `Ctrl+b`), then press the listed key. Inside Neovim, sequences beginning with `Space` are Normal-mode mappings.
 
-Kinds: `general`, `go`, `python`, `rust`, `cpp`, `infra`, `monitor`.
+1. **Edit.** Press `f` on the dashboard, or `Space f f` in Normal mode, to find a file. Use `Space f g` to search its contents across the project. Save with `Space w`.
+2. **Test.** Press `Space t t` in a supported test to run the nearest case. For a long-running command, press `prefix 2` and run it in Fish. For example, run `go test ./...` in the Go project. Press `prefix 1` to return to the editor.
+3. **Review.** Press `prefix g` for Lazygit in the current pane's directory. Press `q` to return.
+4. **Switch projects.** Press `prefix f` to pick a project or `prefix S` to choose an open session. The first project's processes keep running.
+5. **Leave and resume.** Press `prefix d` to detach. Run the same `dev DIRECTORY` later to resume. Live sessions last for the lifetime of the tmux server. After a reboot, start the project again and use `Space q s` to restore a saved Neovim session.
 
-```bash
-scripts/workspace go ~/src/service
-scripts/workspace monitor            # btop + logs + shell
-```
+## Shortcuts worth keeping handy
 
-### Language notes
-- **Go:** `run`/`test` windows; run `go test ./...`, `dlv` manually.
-- **Python:** `repl`/`test`; use `uv run python`, `uv run pytest` (never the
-  global interpreter).
-- **Rust:** `build`/`test`/`clippy`; `cargo build/test/clippy` manually.
-- **C/C++:** `cmake`/`build`/`debug`; `cmake -B build -G Ninja`, `ninja -C build`.
-- **Infra:** `tf`/`k8s`/`ssh`/`logs`; no mutation commands are executed.
+| Action | Keys |
+| --- | --- |
+| Open a temporary Fish prompt in this pane's directory | `prefix t`, then `exit` to close |
+| Place a persistent shell beside or below the editor | `prefix %` for side by side, `prefix "` for top and bottom |
+| Move between editor splits and tmux panes | `Ctrl+h/j/k/l` in Normal mode. For tmux panes directly use `prefix h/j/k/l`. |
+| Zoom the current pane, then restore the layout | `prefix z` |
+| Send Neovim its existing `Ctrl+Space` completion key | Press `Ctrl+Space` twice in Insert mode. tmux forwards the second press. |
+| Copy tmux scrollback and paste it | `prefix [`, move to the start, `v` to select, move, `Enter` to copy. Paste with `prefix ]`. |
+| Look up a binding | `prefix ?` for tmux. In Neovim press `Space` and wait, or use `Space f k`. |
 
-## Representative development flow
+## Add windows for a larger project
 
-1. `prefix f` → pick project → session created/reused.
-2. `prefix w` → `general` (or language) layout.
-3. In `nvim`, `C-h/j/k/l` moves across editor splits and tmux panes.
-4. Run build/test in their windows; inspect output.
-5. `prefix g` → lazygit popup for staging/commits.
-6. `prefix S` → switch project; the old session and its processes persist.
-7. Detach (`prefix d`); reattach later and everything is still live.
+Press `prefix w` in a project pane and choose General, Go, Python, Rust, C/C++, Infra or Monitor. The layout adds missing named windows in that pane's directory. For example, Go adds `run`, `test`, `logs` and `git` alongside your editor. Select one by its number in the status bar. Run build, test and deployment commands yourself when needed. The Monitor preset starts btop.
+
+The project picker scans `~/Projects`, common source directories and `~/.config`, and caches results for one hour. To limit discovery to your projects, set `set -Ux TMUX_PROJECT_DIRS "$HOME/Projects"` in Fish and run `dev --refresh`. An explicit `dev DIRECTORY` works anywhere.
 
 ## Persistence
 

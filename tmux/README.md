@@ -10,6 +10,10 @@ persistent project workspace and terminal-native development environment.
 
 ## Quick start
 
+In Kitty, run `dev ~/Projects/go-hello` at the Fish prompt, or use
+`Ctrl+Shift+F12` to pick a project. Read the daily workflow with
+`dev --guide`. [Kitty, Fish, tmux and Neovim workflow](docs/WORKFLOWS.md)
+
 ```bash
 # Config lives at ~/.config/tmux and is auto-loaded by tmux.
 tmux                       # start / attach

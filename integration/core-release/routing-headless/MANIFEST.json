@@ -1,0 +1,91 @@
+{
+  "candidate": "UDE-ROUTING-HEADLESS",
+  "description": "Independent routing candidate integrating the qualified bounded headless RPC PID probe into pinned UDE-03B overlay artifacts.",
+  "files": [
+    {
+      "path": "assemble-keymaps.py",
+      "mode": "0755",
+      "sha256": "6ea72f861ab8406f450e255b7669d819327fd8813d34f88d59d3132580fd0c19",
+      "provenance": "copied_unchanged",
+      "source": "routing/assemble-keymaps.py"
+    },
+    {
+      "path": "tmux/routing/keymaps-ude03.conf",
+      "mode": "0644",
+      "sha256": "a1bac1550986ea8f760e7a8c0aad1cfe3ca9aab26d4c9ad6ee8ce2e589cc0e20",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/routing/keymaps-ude03.conf"
+    },
+    {
+      "path": "fish/functions/palette.fish",
+      "mode": "0644",
+      "sha256": "0c15250f08c202d9904e0890ff959702be82ee05309beccafd1e666d872bcf74",
+      "provenance": "copied_unchanged",
+      "source": "routing/fish/functions/palette.fish"
+    },
+    {
+      "path": "tmux/scripts/_integration.sh",
+      "mode": "0644",
+      "sha256": "f75fb48da5f6290680e8e998e0cf5458557cb4e1d3cc79cb4bfdcbfd6b0c093f",
+      "provenance": "allowlisted_diff",
+      "source": "routing/tmux/scripts/_integration.sh",
+      "source_sha256": "e711783ba05308e0d392c6b1ec1cb3ee6126f2d739a5472d4aa163c94d7635bb"
+    },
+    {
+      "path": "tmux/scripts/editor",
+      "mode": "0755",
+      "sha256": "d1ee87eae13e0fcc0488b5fabcf19a0fa06a4725de4c5494421fffece0e9b4b2",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/editor"
+    },
+    {
+      "path": "tmux/scripts/editor-rpc.lua",
+      "mode": "0644",
+      "sha256": "35eeeb49e515d368804160f9612942876a4bf3e9ae23c2fb013a2faac09d6505",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/editor-rpc.lua"
+    },
+    {
+      "path": "tmux/scripts/editor-run",
+      "mode": "0755",
+      "sha256": "e3e2339a6acb0ec1a295796ae9041b9d01c7d6e51503cacd294986ecc169ab94",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/editor-run"
+    },
+    {
+      "path": "tmux/scripts/palette",
+      "mode": "0755",
+      "sha256": "5ba0de8cc704f15106e287449306b3f9491606326d8298eb331b3cc0601f32d5",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/palette"
+    },
+    {
+      "path": "tmux/scripts/spf-editor",
+      "mode": "0755",
+      "sha256": "9741ed0e646f25ea5f1609cd3761a57f622e824621f59c0ca1437a3acf885cf2",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/spf-editor"
+    },
+    {
+      "path": "tmux/scripts/spf-route",
+      "mode": "0755",
+      "sha256": "bf7539e2158498f01287ae3ac8bfb84fb2461dddf8fda5d6652467e4c1725e92",
+      "provenance": "copied_unchanged",
+      "source": "routing/tmux/scripts/spf-route"
+    },
+    {
+      "path": "tmux/scripts/editor-pid.lua",
+      "mode": "0644",
+      "sha256": "f7be424fb5a0abb504e145e6f29e2fc9057d4ca6ffff04056ff2c9c53a16caa4",
+      "provenance": "copied_unchanged",
+      "source": "verification/headless-probe/editor-pid.lua"
+    },
+    {
+      "path": "tmux/scripts/probe-pid",
+      "mode": "0755",
+      "sha256": "8bf46c5327e388dbca214a91499ebdf5d8733db4cba4d6a55838812cb4715936",
+      "provenance": "copied_unchanged",
+      "source": "verification/headless-probe/probe-pid"
+    }
+  ]
+}

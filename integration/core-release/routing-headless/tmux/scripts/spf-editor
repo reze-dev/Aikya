@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# spf-editor · receive the one path Superfile's native `e` appends.
+#
+# The frozen editor helper is invoked WITHOUT --create: a selected file may
+# reuse a verified per-session Neovim or run a local Neovim, but must never
+# create a managed window. Inside tmux, the origin pane is explicit and never
+# inferred. When the editor helper is missing or non-executable, fall back to
+# local nvim directly.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+
+die() { printf 'spf-editor: %s\n' "$*" >&2; exit 2; }
+
+pane="${SUPERFILE_ORIGIN_PANE:-${TMUX_ORIGIN_PANE:-}}"
+if [[ -n "${TMUX:-}" ]]; then
+  [[ "$pane" =~ ^%[0-9]+$ ]] || die "explicit origin pane is required"
+elif [[ -n "$pane" ]]; then
+  die "origin pane requires tmux client context (TMUX is unset)"
+fi
+(($# >= 1)) || die "no selected path supplied"
+
+helper="$CONF/scripts/editor"
+if [[ -x "$helper" ]]; then
+  if [[ -n "$pane" ]]; then
+    exec "$helper" --focus --pane "$pane" -- "$@"
+  fi
+  exec "$helper" --focus -- "$@"
+fi
+
+command -v nvim >/dev/null 2>&1 || die "editor helper and nvim are unavailable"
+exec nvim -- "$@"
