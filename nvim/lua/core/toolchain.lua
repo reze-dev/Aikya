@@ -141,6 +141,70 @@ function M.has_exe(bin)
   return vim.fn.executable(M.MASON_BIN .. "/" .. bin) == 1
 end
 
+local function find_mise_install(mise_root, bin)
+  if not mise_root or mise_root == "" then
+    return nil
+  end
+  local tool_dir = vim.fs.joinpath(mise_root, "installs", bin)
+  local stat = vim.uv.fs_stat(tool_dir)
+  if not stat or stat.type ~= "directory" then
+    return nil
+  end
+  local function check_version_dir(vdir)
+    for _, candidate in ipairs({
+      vim.fs.joinpath(vdir, bin),
+      vim.fs.joinpath(vdir, "bin", bin),
+    }) do
+      if vim.fn.executable(candidate) == 1 then
+        return candidate
+      end
+    end
+  end
+  local latest = check_version_dir(vim.fs.joinpath(tool_dir, "latest"))
+  if latest then
+    return latest
+  end
+  local versions = {}
+  for name, ftype in vim.fs.dir(tool_dir) do
+    if ftype == "directory" or ftype == "link" then
+      versions[#versions + 1] = name
+    end
+  end
+  table.sort(versions, function(a, b) return a > b end)
+  for _, ver in ipairs(versions) do
+    local found = check_version_dir(vim.fs.joinpath(tool_dir, ver))
+    if found then
+      return found
+    end
+  end
+end
+
+--- Resolve an executable path, unwrapping mise shims directly to installed
+--- binaries to avoid shim startup latency and isolated XDG_DATA_HOME re-installs.
+function M.resolve_bin(bin)
+  if type(bin) ~= "string" or bin == "" then
+    return bin
+  end
+  local path = vim.fn.exepath(bin)
+  if path == "" then
+    local mason = vim.fs.joinpath(M.MASON_BIN, bin)
+    if vim.fn.executable(mason) == 1 then
+      return mason
+    end
+    return bin
+  end
+  local mise_root, shim_name = path:match("^(.-)/shims/([^/]+)$")
+  if mise_root and shim_name == bin then
+    local direct = find_mise_install(mise_root, bin)
+      or find_mise_install(vim.env.MISE_DATA_DIR, bin)
+      or (vim.env.HOME and find_mise_install(vim.fs.joinpath(vim.env.HOME, ".local", "share", "mise"), bin))
+    if direct then
+      return direct
+    end
+  end
+  return path
+end
+
 function M.node_executable(root, name)
   if root then
     local path = vim.fs.joinpath(root, "node_modules", ".bin", name)

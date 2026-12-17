@@ -1,0 +1,571 @@
+{
+  "version": 1,
+  "name": "00-core",
+  "description": "Core AIKYA managed configurations (Kitty, Fish, Superfile, Starship, Tmux, Neovim)",
+  "files": [
+    {
+      "source": "kitty/kitty.conf",
+      "target": ".config/kitty/kitty.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "kitty/kitty-shell",
+      "target": ".config/kitty/kitty-shell",
+      "mode": "0755"
+    },
+    {
+      "source": "fish/config.fish",
+      "target": ".config/fish/config.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/completions/dev.fish",
+      "target": ".config/fish/completions/dev.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/conf.d/rustup.fish",
+      "target": ".config/fish/conf.d/rustup.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/functions/dev.fish",
+      "target": ".config/fish/functions/dev.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/functions/palette.fish",
+      "target": ".config/fish/functions/palette.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "superfile/config.toml",
+      "target": ".config/superfile/config.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "superfile/hotkeys.toml",
+      "target": ".config/superfile/hotkeys.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "starship.toml",
+      "target": ".config/starship.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/tmux.conf",
+      "target": ".config/tmux/tmux.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/ssh-window",
+      "target": ".config/tmux/ssh-window",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/conf/clipboard.conf",
+      "target": ".config/tmux/conf/clipboard.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/core.conf",
+      "target": ".config/tmux/conf/core.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/hooks.conf",
+      "target": ".config/tmux/conf/hooks.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/keymaps.conf",
+      "target": ".config/tmux/conf/keymaps.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/navigation.conf",
+      "target": ".config/tmux/conf/navigation.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/options.conf",
+      "target": ".config/tmux/conf/options.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/plugins.conf",
+      "target": ".config/tmux/conf/plugins.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/sessions.conf",
+      "target": ".config/tmux/conf/sessions.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/statusline.conf",
+      "target": ".config/tmux/conf/statusline.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/conf/terminal.conf",
+      "target": ".config/tmux/conf/terminal.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/cpp.conf",
+      "target": ".config/tmux/layouts/cpp.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/general.conf",
+      "target": ".config/tmux/layouts/general.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/go.conf",
+      "target": ".config/tmux/layouts/go.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/infra.conf",
+      "target": ".config/tmux/layouts/infra.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/monitor.conf",
+      "target": ".config/tmux/layouts/monitor.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/python.conf",
+      "target": ".config/tmux/layouts/python.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/layouts/rust.conf",
+      "target": ".config/tmux/layouts/rust.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/themes/dark.conf",
+      "target": ".config/tmux/themes/dark.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/themes/light.conf",
+      "target": ".config/tmux/themes/light.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/themes/palette.conf",
+      "target": ".config/tmux/themes/palette.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/_integration.sh",
+      "target": ".config/tmux/scripts/_integration.sh",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/_theme-env.sh",
+      "target": ".config/tmux/scripts/_theme-env.sh",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/app-launcher",
+      "target": ".config/tmux/scripts/app-launcher",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/capture",
+      "target": ".config/tmux/scripts/capture",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/dashboard",
+      "target": ".config/tmux/scripts/dashboard",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/editor",
+      "target": ".config/tmux/scripts/editor",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/editor-rpc.lua",
+      "target": ".config/tmux/scripts/editor-rpc.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/editor-run",
+      "target": ".config/tmux/scripts/editor-run",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/git-branch",
+      "target": ".config/tmux/scripts/git-branch",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/healthcheck",
+      "target": ".config/tmux/scripts/healthcheck",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/keyref",
+      "target": ".config/tmux/scripts/keyref",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/palette",
+      "target": ".config/tmux/scripts/palette",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/playground",
+      "target": ".config/tmux/scripts/playground",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/scrollback-view",
+      "target": ".config/tmux/scripts/scrollback-view",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/sessionizer",
+      "target": ".config/tmux/scripts/sessionizer",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/spf-cd",
+      "target": ".config/tmux/scripts/spf-cd",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/statusline-toggle",
+      "target": ".config/tmux/scripts/statusline-toggle",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/theme-gen",
+      "target": ".config/tmux/scripts/theme-gen",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/theme-switch",
+      "target": ".config/tmux/scripts/theme-switch",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/workspace",
+      "target": ".config/tmux/scripts/workspace",
+      "mode": "0755"
+    },
+    {
+      "source": "nvim/init.lua",
+      "target": ".config/nvim/init.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/nvim-pack-lock.json",
+      "target": ".config/nvim/nvim-pack-lock.json",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/assets/dashboard-panel.png",
+      "target": ".config/nvim/assets/dashboard-panel.png",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/assets/dashboard-reference.png",
+      "target": ".config/nvim/assets/dashboard-reference.png",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/assets/makima.png",
+      "target": ".config/nvim/assets/makima.png",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/autocmds.lua",
+      "target": ".config/nvim/lua/core/autocmds.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/build.lua",
+      "target": ".config/nvim/lua/core/build.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard.lua",
+      "target": ".config/nvim/lua/core/dashboard.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/banner.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/banner.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h14.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h14.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h17.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h17.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h21.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h21.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h25.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h25.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h27.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h27.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h30.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h30.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h36.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h36.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h40.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h40.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h44.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h44.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h46.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h46.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h48.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h48.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h52.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h52.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h60.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h60.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h68.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h68.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/h80.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/h80.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_art/init.lua",
+      "target": ".config/nvim/lua/core/dashboard_art/init.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/dashboard_image.lua",
+      "target": ".config/nvim/lua/core/dashboard_image.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/debug.lua",
+      "target": ".config/nvim/lua/core/debug.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/format.lua",
+      "target": ".config/nvim/lua/core/format.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/harpoon.lua",
+      "target": ".config/nvim/lua/core/harpoon.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/keymaps.lua",
+      "target": ".config/nvim/lua/core/keymaps.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/lsp.lua",
+      "target": ".config/nvim/lua/core/lsp.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/options.lua",
+      "target": ".config/nvim/lua/core/options.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/pack.lua",
+      "target": ".config/nvim/lua/core/pack.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/project.lua",
+      "target": ".config/nvim/lua/core/project.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/run.lua",
+      "target": ".config/nvim/lua/core/run.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/test-status.lua",
+      "target": ".config/nvim/lua/core/test-status.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/theme.lua",
+      "target": ".config/nvim/lua/core/theme.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/core/toolchain.lua",
+      "target": ".config/nvim/lua/core/toolchain.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/ide/health.lua",
+      "target": ".config/nvim/lua/ide/health.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/go-test.lua",
+      "target": ".config/nvim/lua/languages/go-test.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/go.lua",
+      "target": ".config/nvim/lua/languages/go.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/infrastructure.lua",
+      "target": ".config/nvim/lua/languages/infrastructure.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/python.lua",
+      "target": ".config/nvim/lua/languages/python.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/sql.lua",
+      "target": ".config/nvim/lua/languages/sql.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/languages/typescript.lua",
+      "target": ".config/nvim/lua/languages/typescript.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/completion.lua",
+      "target": ".config/nvim/lua/plugins/completion.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/debugging.lua",
+      "target": ".config/nvim/lua/plugins/debugging.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/editor.lua",
+      "target": ".config/nvim/lua/plugins/editor.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/formatting.lua",
+      "target": ".config/nvim/lua/plugins/formatting.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/git.lua",
+      "target": ".config/nvim/lua/plugins/git.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/init.lua",
+      "target": ".config/nvim/lua/plugins/init.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/languages.lua",
+      "target": ".config/nvim/lua/plugins/languages.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/lsp.lua",
+      "target": ".config/nvim/lua/plugins/lsp.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/navigation.lua",
+      "target": ".config/nvim/lua/plugins/navigation.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/testing.lua",
+      "target": ".config/nvim/lua/plugins/testing.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/treesitter.lua",
+      "target": ".config/nvim/lua/plugins/treesitter.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "nvim/lua/plugins/ui.lua",
+      "target": ".config/nvim/lua/plugins/ui.lua",
+      "mode": "0644"
+    }
+  ],
+  "runtime_theme_state": [
+    {
+      "source": "tmux/themes/active.theme",
+      "target": ".config/tmux/themes/active.theme",
+      "mode": "0644"
+    }
+  ],
+  "preserve": [
+    ".config/fish/fish_variables",
+    ".config/fish/user.fish",
+    ".gitconfig.local",
+    ".config/superfile/theme/*",
+    ".local/share/nvim/*",
+    ".local/state/nvim/*",
+    ".local/state/ude-*",
+    ".config/nushell/*",
+    ".local/bin/nu",
+    ".config/lazygit/*"
+  ]
+}

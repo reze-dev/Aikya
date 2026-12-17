@@ -1,0 +1,26 @@
+[metadata]
+name = "code"
+description = "Search source code lines with ripgrep (with grep fallback)"
+
+[source]
+command = [
+  { name = "Default", run = "if command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi" },
+  { name = "Hidden", run = "if command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --hidden --glob '!.git' --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi" },
+]
+ansi = true
+output = '{strip_ansi|split:\::0}'
+
+[preview]
+command = "f='{strip_ansi|split:\\::0}'; if command -v bat >/dev/null 2>&1; then bat -n --color=always --highlight-line '{strip_ansi|split:\\::1}' -- \"$f\"; else nl -ba -- \"$f\" 2>/dev/null | head -n 250; fi"
+offset = '{strip_ansi|split:\::1}'
+
+[ui]
+preview_panel = { header = '{strip_ansi|split:\::..2}' }
+
+[keybindings]
+ctrl-e = "actions:edit"
+
+[actions.edit]
+description = "Open matched file in managed or local Neovim"
+command = "f='{strip_ansi|split:\\::0}'; helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- \"$f\"; else exec nvim -- \"$f\"; fi"
+mode = "execute"

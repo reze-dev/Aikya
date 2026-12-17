@@ -1,0 +1,21 @@
+# AIKYA Global Git Ignore (~/.config/git/ignore)
+
+# OS & desktop metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor swap, backup & local state files
+*~
+*.swp
+*.swo
+*.swn
+.netrwhist
+Session.vim
+
+# Patch / conflict backups
+*.orig
+*.rej
+
+# Local direnv cache
+.direnv/

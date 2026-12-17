@@ -1,0 +1,62 @@
+[metadata]
+name = "git-worktree"
+description = "Browse Git worktrees with branch, status, and commit previews"
+
+[source]
+command = '''
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / { wt=substr($0, 10); head=""; br="" }
+    /^HEAD /     { head=substr($0, 6, 8) }
+    /^branch /   { br=substr($0, 8); sub(/^refs\/heads\//, "", br) }
+    /^detached/  { br="detached@" head }
+    /^bare/      { br="(bare)" }
+    /^$/ {
+      if (wt != "") {
+        tag = (idx == 0) ? "[main]" : "[linked]"
+        idx++
+        if (br == "") br = head
+        printf "%s\t%s\t%s\n", tag, br, wt
+        wt=""
+      }
+    }
+    END {
+      if (wt != "") {
+        tag = (idx == 0) ? "[main]" : "[linked]"
+        if (br == "") br = head
+        printf "%s\t%s\t%s\n", tag, br, wt
+      }
+    }
+  '
+fi
+'''
+no_sort = true
+display = '{split:\t:0} {split:\t:1}  {split:\t:2}'
+output = '{split:\t:2}'
+
+[preview]
+command = '''
+wt='{split:\t:2}'
+tag='{split:\t:0}'
+br='{split:\t:1}'
+printf "Worktree: %s (%s)\nBranch:   %s\n\n" "$wt" "$tag" "$br"
+git -C "$wt" -c color.status=always status -sb 2>/dev/null || true
+echo
+git -C "$wt" --no-pager log --oneline --decorate --color=always -n 12 2>/dev/null || true
+'''
+
+[keybindings]
+ctrl-e = "actions:edit"
+
+[actions.edit]
+description = "Open worktree directory in managed or local Neovim"
+command = '''
+wt='{split:\t:2}'
+helper="${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor"
+if [ -x "$helper" ]; then
+  exec "$helper" --focus -- "$wt"
+elif command -v nvim >/dev/null 2>&1; then
+  exec nvim -- "$wt"
+fi
+'''
+mode = "execute"

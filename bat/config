@@ -1,0 +1,4 @@
+# AIKYA bat configuration (theme-drift invariant; controlled via BAT_THEME)
+--style="numbers,changes,header"
+--italic-text=always
+--paging=auto

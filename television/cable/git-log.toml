@@ -1,0 +1,32 @@
+[metadata]
+name = "git-log"
+description = "Browse Git commit log with delta and difftastic commit previews (read-only)"
+
+[source]
+command = [
+  { name = "Current Branch", run = "if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git log --oneline --decorate=short --color=always -n 500 2>/dev/null || true; fi" },
+  { name = "All Branches", run = "if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git log --all --oneline --decorate=short --color=always -n 500 2>/dev/null || true; fi" },
+]
+ansi = true
+no_sort = true
+output = "{strip_ansi|split: :0}"
+
+[preview]
+command = [
+  { name = "Delta", run = '''
+h='{strip_ansi|split: :0}'
+if command -v delta >/dev/null 2>&1; then
+  git show --stat --patch --color=always --end-of-options "$h" 2>/dev/null | delta --paging=never
+else
+  git show --stat --patch --color=always --end-of-options "$h" 2>/dev/null
+fi
+''' },
+  { name = "Difft", run = '''
+h='{strip_ansi|split: :0}'
+if command -v difft >/dev/null 2>&1; then
+  git -c diff.external=difft show --stat --ext-diff --end-of-options "$h" 2>/dev/null
+else
+  git show --stat --patch --color=always --end-of-options "$h" 2>/dev/null
+fi
+''' },
+]

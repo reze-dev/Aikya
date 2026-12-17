@@ -1,0 +1,27 @@
+[metadata]
+name = "files"
+description = "Search files in the current directory (fd with POSIX find fallback)"
+
+[source]
+command = [
+  { name = "Default", run = "if command -v fd >/dev/null 2>&1; then fd --type f --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type f -print | sed 's|^\\./||'; fi" },
+  { name = "Hidden", run = "if command -v fd >/dev/null 2>&1; then fd --type f --hidden --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type f -print | sed 's|^\\./||'; fi" },
+]
+
+[preview]
+command = "if command -v bat >/dev/null 2>&1; then bat -n --color=always --line-range=:250 -- '{}'; else head -n 250 -- '{}' 2>/dev/null || ls -la -- '{}'; fi"
+
+[keybindings]
+shortcut = "f1"
+ctrl-e = "actions:edit"
+ctrl-up = "actions:goto_parent_dir"
+
+[actions.edit]
+description = "Open selected file in managed or local Neovim"
+command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
+mode = "execute"
+
+[actions.goto_parent_dir]
+description = "Re-open tv files in the parent directory"
+command = "tv files .."
+mode = "execute"

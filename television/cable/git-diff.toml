@@ -1,0 +1,55 @@
+[metadata]
+name = "git-diff"
+description = "Inspect unstaged, staged, and HEAD Git diffs with delta and difftastic previews (read-only)"
+
+[source]
+command = [
+  { name = "Unstaged", run = '''if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.quotepath=false diff --name-status 2>/dev/null | awk -F'\t' '{print $1 "\t" $NF}'; fi''' },
+  { name = "Staged", run = '''if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.quotepath=false diff --cached --name-status 2>/dev/null | awk -F'\t' '{print $1 "\t" $NF}'; fi''' },
+  { name = "All (HEAD)", run = '''if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then { git -c core.quotepath=false diff HEAD --name-status 2>/dev/null || git -c core.quotepath=false diff --name-status 2>/dev/null; } | awk -F'\t' '{print $1 "\t" $NF}'; fi''' },
+]
+no_sort = true
+display = '{split:\t:0}  {split:\t:1}'
+output = '{split:\t:1}'
+
+[preview]
+command = [
+  { name = "Delta", run = '''
+p='{split:\t:1}'
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+diff_out="$(git -C "$root" diff --color=always HEAD -- "$p" 2>/dev/null || git -C "$root" diff --color=always -- "$p" 2>/dev/null || true)"
+[ -n "$diff_out" ] || diff_out="$(git -C "$root" diff --cached --color=always -- "$p" 2>/dev/null || true)"
+if command -v delta >/dev/null 2>&1 && [ -n "$diff_out" ]; then
+  printf "%s\n" "$diff_out" | delta --paging=never
+else
+  printf "%s\n" "$diff_out"
+fi
+''' },
+  { name = "Difft", run = '''
+p='{split:\t:1}'
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if command -v difft >/dev/null 2>&1; then
+  out="$(git -C "$root" -c diff.external=difft diff HEAD -- "$p" 2>/dev/null || git -C "$root" -c diff.external=difft diff -- "$p" 2>/dev/null || true)"
+  [ -n "$out" ] && { printf "%s\n" "$out"; exit 0; }
+fi
+git -C "$root" diff --color=always HEAD -- "$p" 2>/dev/null || git -C "$root" diff --color=always -- "$p" 2>/dev/null || true
+''' },
+]
+
+[keybindings]
+ctrl-e = "actions:edit"
+
+[actions.edit]
+description = "Open diffed file in managed or local Neovim"
+command = '''
+p='{split:\t:1}'
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+f="$root/$p"
+helper="${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor"
+if [ -x "$helper" ]; then
+  exec "$helper" --focus -- "$f"
+elif command -v nvim >/dev/null 2>&1; then
+  exec nvim -- "$f"
+fi
+'''
+mode = "execute"

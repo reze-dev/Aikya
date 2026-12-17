@@ -1,0 +1,87 @@
+[metadata]
+name = "net-diag"
+description = "Read-only network diagnostics (interfaces, sockets, bandwhich, gping, trip, doggo, mtr)"
+
+[source]
+command = [
+  { name = "Tools", run = '''sh -c '
+emit_net() {
+  bin="$1"; cat="$2"; desc="$3"
+  if command -v "$bin" >/dev/null 2>&1; then
+    printf "tool\t%s\t%s\t[installed] %s\n" "$bin" "$cat" "$desc"
+  else
+    printf "missing\t%s\t%s\t[unavailable] %s\n" "$bin" "$cat" "$desc"
+  fi
+}
+emit_net ss        "Sockets"   "Socket/port listener summary (ss -tuln)"
+emit_net ip        "Routing"   "Interfaces, links, routes (ip -brief address)"
+emit_net doggo     "DNS"       "Modern DNS lookup client"
+emit_net gping     "Latency"   "Ping with live graph"
+emit_net trip      "Path"      "Trippy network diagnostic traceroute"
+emit_net mtr       "Path"      "MTR path quality report (--report)"
+emit_net bandwhich "Bandwidth" "Process/socket bandwidth monitor (requires cap/sudo)"
+emit_net xh        "HTTP"      "HTTP header/endpoint inspector"
+' ''' },
+  { name = "Interfaces", run = '''sh -c '
+if ! command -v ip >/dev/null 2>&1; then
+  printf "info\t-\tInterfaces\tip command not installed\n"
+  exit 0
+fi
+ip -brief address 2>/dev/null | while read -r iface state addrs; do
+  [ -n "$iface" ] || continue
+  printf "iface\t%s\t%s\t%s\n" "$iface" "$state" "${addrs:-no-addr}"
+done || true
+' ''' },
+  { name = "Listeners", run = '''sh -c '
+if ! command -v ss >/dev/null 2>&1; then
+  printf "info\t-\tListeners\tss command not installed\n"
+  exit 0
+fi
+ss -tulnH 2>/dev/null | while read -r proto state recv send local peer _; do
+  [ -n "$local" ] || continue
+  printf "listener\t%s\t%s\t%s (%s)\n" "$local" "$proto" "$state" "$peer"
+done || true
+' ''' },
+]
+no_sort = true
+display = "[{split:\t:2}]  {split:\t:1}  —  {split:\t:3}"
+output = "{split:\t:1}"
+
+[preview]
+command = '''sh -c '
+kind="$1"; target="$2"; cat="$3"; desc="$4"
+case "$kind" in
+  tool|missing)
+    printf "Diagnostic Tool: %s (%s)\nStatus:          %s\n---\n" "$target" "$cat" "$desc"
+    if [ "$kind" = "tool" ]; then
+      printf "Path: %s\n\nRead-only checks:\n" "$(command -v "$target" 2>/dev/null || echo unknown)"
+      case "$target" in
+        ss)        ss -s 2>/dev/null || true; printf "\nListeners:\n"; ss -tuln 2>/dev/null | head -n 25 || true ;;
+        ip)        ip -brief address 2>/dev/null || true; printf "\nRoutes:\n"; ip route 2>/dev/null | head -n 20 || true ;;
+        doggo)     printf "  doggo example.com A AAAA\n" ;;
+        gping)     printf "  gping 1.1.1.1 8.8.8.8\n" ;;
+        trip)      printf "  trip example.com\n" ;;
+        mtr)       printf "  mtr --report --report-cycles 5 example.com\n" ;;
+        bandwhich) printf "  sudo bandwhich\n" ;;
+        xh)        printf "  xh --headers GET https://example.com\n" ;;
+      esac
+    else
+      printf "Optional tool not installed on current PATH.\n"
+    fi
+    ;;
+  iface)
+    printf "Interface: %s (%s)\n---\n" "$target" "$cat"
+    command -v ip >/dev/null 2>&1 && ip -s addr show dev "$target" 2>/dev/null || true
+    ;;
+  listener)
+    printf "Listening Socket: %s (%s)\n---\n" "$target" "$cat"
+    command -v ss >/dev/null 2>&1 && ss -tuln 2>/dev/null | head -n 40 || true
+    ;;
+  info)
+    printf "%s\n" "$desc"
+    ;;
+esac
+' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '{split:\t:3}' '''
+
+[ui]
+preview_panel = { header = "Network Diagnostics (read-only): {split:\t:1}" }

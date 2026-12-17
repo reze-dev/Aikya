@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# notes-picker · read-only Obsidian vault / NOTES_DIR picker (Prefix N & palette notes).
+#
+# Never creates, edits, or rewrites vault Markdown files, wikilinks, or mtimes.
+# Actions:
+#   Enter  -> route selected note(s) verbatim to managed Neovim (or local nvim)
+#   Alt-g  -> open selected note in fullscreen glow pager (or less/cat fallback)
+#   Alt-o  -> open selected note via Flatpak Obsidian (md.obsidian.Obsidian)
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+if [[ -r "$CONF/scripts/_theme-env.sh" ]]; then
+  # shellcheck source=/dev/null
+  . "$CONF/scripts/_theme-env.sh"
+fi
+
+note() { printf 'notes-picker: %s\n' "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  cat >&2 <<'EOF'
+Usage: notes-picker
+Browse Markdown notes in $NOTES_DIR (default ~/Notes) with glow previews.
+  Enter  Open in managed/local Neovim
+  Alt-g  Open in fullscreen glow pager (less fallback)
+  Alt-o  Open in Flatpak Obsidian
+EOF
+  exit 0
+fi
+
+# Explicit origin pane only. Never query an implicit active pane.
+pane="${TMUX_ORIGIN_PANE:-${PALETTE_PANE:-}}"
+if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+  pane="$TMUX_PANE"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+
+notes_dir="${NOTES_DIR:-$HOME/Notes}"
+if [[ "$notes_dir" == "~" ]]; then
+  notes_dir="$HOME"
+elif [[ "$notes_dir" == "~/"* ]]; then
+  notes_dir="$HOME/${notes_dir#\~/}"
+fi
+if [[ ! -d "$notes_dir" ]]; then
+  note "notes directory does not exist: $notes_dir (set NOTES_DIR or create ~/Notes)"
+  exit 0
+fi
+integration_abspath_set "$notes_dir"
+notes_dir="$INTEGRATION_ABSPATH"
+
+# Collect Markdown files strictly read-only with NUL separators.
+notes=()
+if have fd; then
+  while IFS= read -r -d '' f || [[ -n "$f" ]]; do
+    notes+=("$f")
+  done < <(fd --absolute-path --type f --extension md --print0 -- . "$notes_dir" 2>/dev/null || true)
+else
+  while IFS= read -r -d '' f || [[ -n "$f" ]]; do
+    notes+=("$f")
+  done < <(find "$notes_dir" \( -path '*/.obsidian' -o -path '*/.git' -o -path '*/.trash' \) -prune -o -type f -name '*.md' -print0 2>/dev/null || true)
+fi
+
+if ((${#notes[@]} == 0)); then
+  note "no markdown notes found in $notes_dir"
+  exit 0
+fi
+
+if ! have fzf; then
+  note "fzf is not installed; install fzf or browse $notes_dir with glow/nvim"
+  exit 0
+fi
+
+if [[ "${NOTES_PICKER_ASSUME_TTY:-0}" != "1" ]]; then
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    note "needs an interactive terminal; nothing changed"
+    exit 0
+  fi
+fi
+
+root="$(integration_runtime_root)" || { note "cannot create private runtime directory"; exit 1; }
+fzf_out="$(mktemp "$root/notes-out.XXXXXX")" || { note "cannot create temp file"; exit 1; }
+trap 'rm -f -- "$fzf_out"' EXIT
+
+glow_default_style="dark"
+[[ "${TMUX_THEME_VARIANT:-dark}" == "light" ]] && glow_default_style="light"
+export AIKYA_GLOW_STYLE="${GLOW_STYLE:-$glow_default_style}"
+
+preview_cmd='if command -v glow >/dev/null 2>&1; then glow -s "${AIKYA_GLOW_STYLE:-dark}" -w "${FZF_PREVIEW_COLUMNS:-80}" -- {}; elif command -v bat >/dev/null 2>&1; then bat --color=always --style=plain --line-range=:200 -- {}; else head -n 200 -- {} 2>/dev/null || cat -- {}; fi'
+
+: >"$fzf_out"
+printf '%s\0' "${notes[@]}" \
+  | SHELL=/bin/sh fzf --read0 --print0 --expect=alt-g,alt-o \
+      --height=100% --reverse --border=rounded --info=inline --cycle \
+      --prompt='notes ❯ ' \
+      --header='Enter: nvim  |  Alt-g: glow pager  |  Alt-o: Obsidian  |  Esc: cancel' \
+      --preview "$preview_cmd" \
+      --preview-window='right,55%,border-rounded' >"$fzf_out" || true
+
+[[ -s "$fzf_out" ]] || exit 0
+
+records=()
+mapfile -d '' records <"$fzf_out" || true
+((${#records[@]} >= 2)) || exit 0
+
+action="${records[0]}"
+selected=("${records[@]:1}")
+((${#selected[@]})) || exit 0
+[[ -n "${selected[0]:-}" ]] || exit 0
+
+open_nvim() {
+  (($#)) || return 0
+  local helper="$CONF/scripts/editor"
+  if [[ -x "$helper" ]]; then
+    local args=(--focus)
+    [[ -n "$pane" ]] && args+=(--pane "$pane")
+    exec "$helper" "${args[@]}" -- "$@"
+  fi
+  have nvim || { note "editor helper and nvim are unavailable"; return 1; }
+  exec nvim -- "$@"
+}
+
+open_glow() {
+  local target="${1:-}"
+  [[ -n "$target" ]] || return 0
+  if have glow; then
+    exec glow -s "${AIKYA_GLOW_STYLE:-dark}" -p -- "$target"
+  elif have less; then
+    exec less -- "$target"
+  else
+    exec cat -- "$target"
+  fi
+}
+
+open_obsidian() {
+  local target="${1:-}"
+  [[ -n "$target" ]] || return 0
+  integration_abspath_set "$target"
+  local abs="$INTEGRATION_ABSPATH"
+  if ! have flatpak; then
+    note "flatpak is not installed; cannot open in Obsidian ($abs)"
+    return 1
+  fi
+  if ! flatpak info md.obsidian.Obsidian >/dev/null 2>&1; then
+    note "Flatpak app md.obsidian.Obsidian is not installed; cannot open ($abs)"
+    return 1
+  fi
+  local uri="$abs"
+  if have python3; then
+    uri="$(python3 -c 'import sys, urllib.parse; print("obsidian://open?path=" + urllib.parse.quote(sys.argv[1], safe="/"))' "$abs")"
+  fi
+  exec flatpak run md.obsidian.Obsidian "$uri"
+}
+
+case "$action" in
+  alt-g) open_glow "${selected[0]}" ;;
+  alt-o) open_obsidian "${selected[0]}" ;;
+  "")    open_nvim "${selected[@]}" ;;
+  *)     open_nvim "${selected[@]}" ;;
+esac

@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "name": "06-git",
+  "description": "Native Git workflow (gitconfig with delta/difft, global gitignore, Television git-* channels, Tmux git-workbench & keymaps-git.conf, Fish aikya-git.fish)",
+  "files": [
+    {
+      "source": "git/gitconfig",
+      "target": ".gitconfig",
+      "mode": "0644"
+    },
+    {
+      "source": "git/ignore",
+      "target": ".config/git/ignore",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-branch.toml",
+      "target": ".config/television/cable/git-branch.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-diff.toml",
+      "target": ".config/television/cable/git-diff.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-log.toml",
+      "target": ".config/television/cable/git-log.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-repos.toml",
+      "target": ".config/television/cable/git-repos.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-stash.toml",
+      "target": ".config/television/cable/git-stash.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-status.toml",
+      "target": ".config/television/cable/git-status.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/git-worktree.toml",
+      "target": ".config/television/cable/git-worktree.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/git-workbench",
+      "target": ".config/tmux/scripts/git-workbench",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/conf/keymaps-git.conf",
+      "target": ".config/tmux/conf/keymaps-git.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/conf.d/aikya-git.fish",
+      "target": ".config/fish/conf.d/aikya-git.fish",
+      "mode": "0644"
+    }
+  ]
+}

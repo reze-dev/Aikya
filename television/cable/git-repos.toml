@@ -1,0 +1,52 @@
+[metadata]
+name = "git-repos"
+description = "Discover local Git repositories and linked worktrees across AIKYA project roots"
+
+[source]
+command = '''
+roots="${TMUX_PROJECT_DIRS:-$HOME/Projects:$HOME/dev:$HOME/src:$HOME/code:$HOME/work:$HOME/repos:$HOME/.config}"
+IFS=:
+for r in $roots; do
+  [ -d "$r" ] || continue
+  if command -v fd >/dev/null 2>&1; then
+    fd --absolute-path --hidden --no-ignore --max-depth 5 '^\.git$' "$r" 2>/dev/null
+  else
+    find "$r" -maxdepth 5 -name ".git" 2>/dev/null
+  fi
+done | sed 's|/\.git$||' | awk 'NF && !seen[$0]++' | while IFS= read -r g; do
+  if [ -f "$g/.git" ]; then
+    printf '[worktree]\t%s\n' "$g"
+  else
+    printf '[repo]\t%s\n' "$g"
+  fi
+done
+'''
+display = '{split:\t:0}  {split:\t:1}'
+output = '{split:\t:1}'
+
+[preview]
+command = '''
+p='{split:\t:1}'
+printf "Repository: %s\n" "$p"
+git -C "$p" -c color.status=always status -sb 2>/dev/null || true
+echo
+git -C "$p" worktree list 2>/dev/null || true
+echo
+git -C "$p" --no-pager log --oneline --decorate --color=always -n 10 2>/dev/null || true
+'''
+
+[keybindings]
+ctrl-e = "actions:edit"
+
+[actions.edit]
+description = "Open repository directory in managed or local Neovim"
+command = '''
+p='{split:\t:1}'
+helper="${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor"
+if [ -x "$helper" ]; then
+  exec "$helper" --focus -- "$p"
+elif command -v nvim >/dev/null 2>&1; then
+  exec nvim -- "$p"
+fi
+'''
+mode = "execute"

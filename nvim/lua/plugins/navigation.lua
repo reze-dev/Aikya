@@ -316,7 +316,6 @@ return {
           end,
         },
       },
-      lazygit = { enabled = true },
       notifier = { enabled = true, style = "compact" },
       quickfile = { enabled = true },
       statuscolumn = { enabled = true },
@@ -361,8 +360,8 @@ return {
       { "<leader>snh", function() Snacks.notifier.show_history() end, desc = "Notification history" },
       { "<leader>sna", "<cmd>messages<cr>", desc = "Editor messages" },
       { "<leader>snd", function() Snacks.notifier.hide() end, desc = "Dismiss notifications" },
-      { "<leader>gg", in_git_repository(function(opts) return Snacks.lazygit(opts) end), desc = "Lazygit" },
-      { "<leader>gl", in_git_repository(function(opts) return Snacks.lazygit.log(opts) end), desc = "Lazygit log" },
+      { "<leader>gg", git_picker("git_status"), desc = "Git status" },
+      { "<leader>gl", git_picker("git_log"), desc = "Git log" },
     },
   },
 

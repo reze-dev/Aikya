@@ -10,7 +10,7 @@ set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 OUT="${1:-$CONF/docs/evidence}"
 SO="capo_$$"; SI="capi_$$"
-TMP="$(mktemp -d /tmp/opencode/capture.XXXXXX)"
+TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-capture.XXXXXX")"
 cleanup(){
   tmux -L "$SO" kill-server 2>/dev/null || true
   tmux -L "$SI" kill-server 2>/dev/null || true

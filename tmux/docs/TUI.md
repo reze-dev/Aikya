@@ -4,19 +4,19 @@
 
 | Category | App | Status | Notes |
 |----------|-----|:------:|-------|
-| Git | `lazygit` | ✅ | `prefix g` |
-| Files | `spf` (superfile) | ✅ | `prefix e` — **this is the file manager** (no yazi) |
+| Git | `git` + `delta` + `difft` + `tv` | ✅ | `prefix g` (`git-workbench` native popup) |
+| Files | `spf` (superfile) | ✅ | `prefix e` (`spf-route` → `spf-editor`) |
 | Monitoring | `btop` | ✅ | `prefix m` |
-| Kubernetes | `k9s` | ✅ | via launcher |
-| Fuzzy | `fzf`, `fd`, `tv` | ✅ | sessionizer + launcher |
-| Docs | `glow`, `tldr` | ✅ | via launcher |
+| Kubernetes | `k9s` | ✅ | via launcher / `tv k8s` |
+| Fuzzy | `fzf`, `fd`, `tv` | ✅ | `prefix T` (`tv`), `prefix .` (`palette`), `prefix f` (`sessionizer`) |
+| Docs | `glow`, `tldr` | ✅ | `prefix N` (`notes-picker`), `tv docs`/`tldr`, launcher |
 | System | `fastfetch`, `dust` | ✅ | dashboard / launcher |
-| Containers | `lazydocker` | ✅ | via launcher |
-| Nav | `zoxide` | ✅ | fish integration |
+| Containers | `lazydocker`, `podman` | ✅ | via launcher / `tv containers` |
+| Nav | `zoxide` | ✅ | fish integration + deduplicated `sessionizer` trailing entries |
 | Preview | `bat`, `eza`, `delta` | ✅ | fish/tools |
 
-Not installed (optional): `nvtop`, `posting`, `chafa`, `cava`, `cbonsai`,
-`asciiquarium`, `cmatrix`, `tty-clock`, `presenterm`, `navi`, `just` present.
+Optional tools (degrade cleanly if uninstalled): `nvtop`, `chafa`, `cava`,
+`cbonsai`, `asciiquarium`, `cmatrix`, `tty-clock`, `presenterm`, `navi`, `oc`.
 
 The launcher hides anything not installed; nothing breaks when absent.
 
@@ -53,17 +53,18 @@ on-demand only.
 - `themes/dark.conf` / `themes/light.conf` — complete tmux option sets matching
   Base46 `rosepine` / `rosepine-dawn`.
 - `scripts/theme-gen <variant>` — deterministic emitter of
-  `$XDG_CACHE_HOME/tmux/palette.env` for downstream adapters.
+  `$XDG_CACHE_HOME/aikya/theme/` (`palette.fish`, `fzf.{sh,fish}`,
+  `starship.toml`, `delta.gitconfig`, `glow-style.json`, and downstream themes).
 - `scripts/theme-switch dark|light` — applies to the live server, persists
-  selection to `themes/active.theme`, no restart.
+  selection to `themes/active.theme`, updates Kitty (`SIGUSR1`), Neovim
+  (`base46-theme` + RPC), and downstream `runtime_theme_state` adapters without
+  restarting sessions.
 
 ### Synchronizing with Neovim
 
 Neovim writes its active Base46 theme to `$XDG_STATE_HOME/nvim/base46-theme`
-(empty ⇒ `rosepine`). tmux does not launch Neovim to read colors; it uses the
-matching static palette. If you switch Base46 to a different family, update
-`themes/dark.conf`/`light.conf` (or extend `theme-gen`) — there is no circular
-dependency.
+(empty ⇒ `rosepine`). `theme-switch dark|light` writes that state file and
+sends live Lua RPC (`theme-rpc.lua`) to verified `nvim-managed-*.sock` sockets.
 
 ### App theme adapters (implemented)
 
@@ -71,43 +72,42 @@ dependency.
 
 | App | Artifact | Applied |
 |-----|----------|---------|
-| tmux | native options | live (`theme-switch`) |
-| fzf | `$XDG_CACHE_HOME/tmux/adapters/fzf.sh` + `.fish` | sourced by our fzf scripts; opt-in for your shell |
-| bat | `adapters/tmux-<variant>.tmTheme` → `~/.config/bat/themes/` | `bat cache --build` runs automatically |
-| btop | `adapters/btop.theme` | copy to `~/.config/btop/themes/` and select |
-| k9s | `adapters/k9s-skin.yaml` → `~/.config/k9s/skins/tmux-<variant>.yaml` | `k9s.ui.skin` written when config is absent/ours; next launch |
-| lazygit | `adapters/lazygit-theme.yml` → `~/.config/lazygit/config.yml` | written when config is absent/ours; next launch |
-| superfile | `adapters/superfile-theme.toml` → `~/.config/superfile/theme/tmux-<variant>.toml` | `theme =` written when config is absent/ours; next launch |
-| Neovim | Base46 (separate) | its own theme picker |
+| tmux | `themes/active.theme` | live (`theme-switch`) |
+| kitty | `active-theme.conf` | live (`SIGUSR1`) |
+| fzf | `$XDG_CACHE_HOME/aikya/theme/fzf.{sh,fish}` | sourced by helpers & Fish prompt hook |
+| starship | `$XDG_CACHE_HOME/aikya/theme/starship.toml` | `STARSHIP_CONFIG` via Fish prompt hook |
+| bat | `bat/themes/tmux-{dark,light}.tmTheme` | `BAT_THEME` via Fish / `_theme-env.sh` |
+| delta | `$XDG_CACHE_HOME/aikya/theme/delta.gitconfig` | included by `~/.gitconfig` |
+| glow | `$XDG_CACHE_HOME/aikya/theme/glow-style.json` | `GLOW_STYLE` via Fish / `notes-picker` |
+| btop | `~/.config/btop/themes/aikya-active.theme` | next launch (user `btop.conf` preserved) |
+| k9s | `~/.config/k9s/skins/aikya-active.yaml` | `k9s/config.yaml` written only if absent or `# managed by aikya` |
+| television | `~/.config/television/themes/aikya-active.toml` | static `config.toml` `theme = "aikya-active"` |
+| superfile | `~/.config/superfile/theme/aikya-active.toml` | static `config.toml` `theme = "aikya-active"` (built-in themes preserved) |
+| Neovim | `$XDG_STATE_HOME/nvim/base46-theme` + RPC | live on managed sockets (`theme-rpc.lua`) |
 
-k9s, lazygit and superfile configs are only replaced when the file is absent
-or begins with `# managed by tmux theme-gen`; an unmanaged user config is never
-clobbered (theme files are still installed additively). `tests/theme-test.sh`
-enforces this with a temporary `XDG_CONFIG_HOME`. The generated superfile
-config sets `ignore_missing_fields = true`, superfile's supported way to run a
-partial managed config.
+Unmanaged `k9s/config.yaml`, `btop.conf`, and built-in `superfile/theme/*`
+files are never clobbered. `tests/test_theme_switch.py` and
+`tmux/tests/theme-test.sh` enforce these guarantees in isolated `XDG` fixtures.
 
-Our interactive helpers (`sessionizer`, `app-launcher`, `keyref`,
-`playground`, `dashboard`) source `scripts/_theme-env.sh`, which reads
-`palette.env` and exports `FZF_DEFAULT_OPTS` (+ `BAT_THEME` when installed).
-To theme fzf globally in Fish, add to `config.fish`:
+Interactive helpers (`sessionizer`, `app-launcher`, `keyref`, `playground`,
+`dashboard`, `notes-picker`) source `scripts/_theme-env.sh`, which reads
+`$XDG_CACHE_HOME/aikya/theme/` and exports `FZF_DEFAULT_OPTS` and `BAT_THEME`.
+Fish automatically reloads theme variables via `fish/conf.d/aikya-theme.fish`.
 
-```fish
-test -f ~/.cache/tmux/adapters/fzf.fish; and source ~/.cache/tmux/adapters/fzf.fish
-```
-
-All bundled TUI adapters are generated from the same palette. Most TUIs
-require a relaunch to pick up a new theme; tmux and our fzf popups switch live
-and never kill running apps.
+All bundled TUI adapters are generated from the same palette without any
+background theme daemon.
 
 ## Terminal graphics
 
 - Outer terminal: cosmic-term on Wayland. Sixel/Kitty graphics are **not**
-  assumed. `allow-passthrough` is **off** by default.
-- For image previews, `chafa` (if installed) renders Unicode/ANSI blocks that
-  work through tmux without passthrough. Enable passthrough per session only
-  when a specific image protocol is verified:
-  `tmux set -g allow-passthrough on` (session-local), then revert.
+  assumed. On `tmux >= 3.3`, `conf/options.conf` enables
+  `allow-passthrough on` (guarded via `#{>=:#{version},3.3}`) so the active
+  pane can forward Kitty graphics protocol sequences (e.g., Neovim dashboard
+  PNG) while keeping background panes blocked; on `tmux 3.2a` (RHEL 9), the
+  option is skipped.
+- For image previews in terminals without Kitty graphics support, `chafa` (if
+  installed) renders Unicode/ANSI blocks that work through tmux without
+  passthrough.
 - Graceful fallback: text/Unicode listing when no image renderer is present.
 
 ## Adaptive behaviour

@@ -11,9 +11,19 @@
 # On detach the window returns to a normal interactive Fish prompt.
 set -u
 
-# Standalone and bypass invocations always use the explicit system shell.
-SHELL_BIN=/usr/bin/fish
-[[ -x "$SHELL_BIN" ]] || SHELL_BIN=/usr/bin/bash
+# Standalone and bypass invocations use Fish when present, falling back to
+# POSIX/bash on minimal hosts without assuming local tools.
+if [[ -x /usr/bin/fish ]]; then
+  SHELL_BIN=/usr/bin/fish
+elif command -v fish >/dev/null 2>&1; then
+  SHELL_BIN="$(command -v fish)"
+elif [[ -x /bin/bash ]]; then
+  SHELL_BIN=/bin/bash
+elif command -v bash >/dev/null 2>&1; then
+  SHELL_BIN="$(command -v bash)"
+else
+  SHELL_BIN=/bin/sh
+fi
 
 bypass() {
   # Test seam: report a bypass instead of starting an interactive shell.
@@ -44,6 +54,8 @@ if [[ "${KITTY_SHELL_DRY_RUN:-0}" == "1" ]]; then
   fi
   exit 0
 fi
+
+command -v tmux >/dev/null 2>&1 || bypass
 
 target=""
 if target="$("$SESSIONIZER" --startup "$PWD" 2>/dev/null)" && [[ -n "$target" ]]; then

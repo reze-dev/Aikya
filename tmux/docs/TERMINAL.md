@@ -31,8 +31,10 @@
 
 ## Deliberate non-defaults
 
-- `allow-passthrough off` — raw escape passthrough (sixel/kitty images) is
-  opt-in per session, not global.
+- `allow-passthrough on` (guarded for `tmux >= 3.3` in `conf/options.conf`) —
+  lets the active pane forward Kitty graphics protocol sequences (e.g., Neovim
+  dashboard PNG) while keeping background panes blocked; skipped on `tmux 3.2a`
+  (RHEL 9) where the option is unavailable.
 - No global `TERM` override is exported. We never set `TERM=xterm-256color`
   for applications; tmux provides `tmux-256color` internally.
 - No terminfo overrides copied blindly from old configs beyond the justified
@@ -61,4 +63,6 @@ infocmp tmux-256color | grep -E 'Tc|RGB|Smulx|Ms'
 ## Not assumed
 
 - Sixel/Kitty graphics through cosmic-term are **not** assumed. Image previews
-  use `chafa` Unicode blocks when installed; passthrough is off by default.
+  use `chafa` Unicode blocks when installed; `allow-passthrough on` is guarded
+  for `tmux >= 3.3` (active pane forwards Kitty graphics when supported by the
+  outer terminal, and is skipped on `tmux 3.2a`).

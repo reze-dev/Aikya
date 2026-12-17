@@ -1,46 +1,236 @@
 #!/usr/bin/env bash
 # app-launcher · searchable, categorized TUI application launcher.
-# Detects availability, launches in a popup/window/split. Fast: no app is
-# initialized until selected. Nerd Font icons + descriptions.
+# Exposes verified DevOps, API/DB, monitoring, diagnostics, and optional AI CLI
+# workflows with missing-tool checks, read-only defaults, and visible active
+# infrastructure context before interactive launches.
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ ! -r "$CONF/scripts/_theme-env.sh" ]]; then
+  _script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+  if [[ -n "$_script_dir" && -r "$_script_dir/_theme-env.sh" ]]; then
+    CONF="$(cd -- "$_script_dir/.." 2>/dev/null && pwd)"
+  fi
+fi
 # shellcheck source=/dev/null
-. "$CONF/scripts/_theme-env.sh"
-PATH_DIR="${1:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)}"
+[[ -r "$CONF/scripts/_theme-env.sh" ]] && . "$CONF/scripts/_theme-env.sh"
 
-# name|icon|category|command|description
+have() { command -v "$1" >/dev/null 2>&1; }
+
+LIST_ONLY=0
+PATH_DIR=""
+
+while (($# > 0)); do
+  case "$1" in
+    --list)
+      LIST_ONLY=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: app-launcher [--list] [DIR]
+Searchable, categorized launcher for DevOps, API/DB, monitoring, and optional AI CLIs.
+EOF
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "app-launcher: unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      PATH_DIR="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$PATH_DIR" ]]; then
+  if [[ -n "${TMUX:-}" ]] && have tmux; then
+    PATH_DIR="$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || pwd)"
+  else
+    PATH_DIR="$PWD"
+  fi
+fi
+[[ -d "$PATH_DIR" ]] || PATH_DIR="$PWD"
+
+# key|name|category|bin|description
 APPS=(
-  "lazygit||Git|lazygit|Interactive git workbench"
-  "gitui||Git|gitui|Lightweight git interface"
-  "btop||Monitoring|btop|System resource monitor"
-  "nvtop||Monitoring|nvtop|GPU monitor"
-  "k9s||Infrastructure|k9s|Kubernetes/OpenShift TUI"
-  "lazydocker||Containers|lazydocker|Container management"
-  "spf||Filesystem|spf|superfile file manager"
-  "tv||Find|tv|Television fuzzy discovery"
-  "fzf||Find|fzf|Fuzzy finder"
-  "glow||Docs|glow|Rendered markdown"
-  "tldr||Docs|tldr|Simplified man pages"
-  "just||Productivity|just|Task runner (list)"
-  "fastfetch||System|fastfetch|System information"
-  "dust||Filesystem|dust|Disk usage"
-  "btop||Monitoring|btm|bottom monitor"
-  "posting||Dev|posting|HTTP API client"
+  "btop|btop|Monitoring|btop|System resource monitor"
+  "btm|btm|Monitoring|btm|Bottom process and resource monitor"
+  "nvtop|nvtop|Monitoring|nvtop|GPU monitor"
+  "k9s|k9s (read-only)|Infrastructure|k9s|Kubernetes TUI (shows active context/ns, --readonly)"
+  "lazydocker|lazydocker|Containers|lazydocker|Podman/Docker TUI (shows active runtime context)"
+  "lazyjournal|lazyjournal|Logs|lazyjournal|Systemd/journalctl/container log viewer"
+  "ssh-window|ssh-window|Infrastructure|ssh|Plain isolated remote SSH window"
+  "posting|posting|API/DB|posting|HTTP API client TUI"
+  "atac|atac|API/DB|atac|Offline terminal API client"
+  "harlequin|harlequin (read-only)|API/DB|harlequin|SQL IDE TUI (--read-only default)"
+  "gping|gping|Net-Diag|gping|Ping with live latency graph (1.1.1.1)"
+  "trip|trip|Net-Diag|trip|Trippy network path diagnostics (1.1.1.1)"
+  "spf|spf|Filesystem|spf|Superfile terminal file manager"
+  "tv|tv|Find|tv|Television fuzzy discovery"
+  "fzf|fzf|Find|fzf|Fuzzy finder"
+  "glow|glow|Docs|glow|Rendered Markdown browser"
+  "tldr|tldr|Docs|tldr|Tealdeer command cheatsheets"
+  "just-list|just --list|Productivity|just|List Justfile recipes (read-only)"
+  "fastfetch|fastfetch|System|fastfetch|System hardware and OS summary"
+  "dust|dust|Filesystem|dust|Disk usage analyzer"
+  "opencode|opencode (AI)|AI CLI|opencode|Launch OpenCode in active project context"
+  "agy|agy (AI)|AI CLI|agy|Launch Antigravity CLI in active project context"
+  "codex|codex (AI)|AI CLI|codex|Launch Codex CLI in active project context"
 )
-have(){ command -v "$1" >/dev/null 2>&1; }
 
 rows=()
 for a in "${APPS[@]}"; do
-  IFS='|' read -r name icon cat cmd desc <<<"$a"
-  have "$cmd" || continue
-  rows+=("${icon:-  } ${name}  [${cat}]  ${desc}"$'\t'"${name}"$'\t'"${cmd}")
+  IFS='|' read -r key name cat bin desc <<<"$a"
+  if [[ "$key" == "ssh-window" ]]; then
+    have ssh || continue
+  else
+    have "$bin" || continue
+  fi
+  rows+=("${name}  [${cat}]  ${desc}"$'\t'"${key}"$'\t'"${cat}"$'\t'"${bin}")
 done
-((${#rows[@]})) || { echo "app-launcher: no supported apps found" >&2; exit 0; }
+
+if ((${#rows[@]} == 0)); then
+  echo "app-launcher: no supported apps found" >&2
+  exit 0
+fi
+
+if [[ "$LIST_ONLY" -eq 1 ]]; then
+  printf '%s\n' "${rows[@]}"
+  exit 0
+fi
+
+if [[ ! -t 0 || ! -t 1 ]]; then
+  echo "app-launcher: requires an interactive terminal (use --list non-interactively)" >&2
+  exit 0
+fi
+
+have fzf || { echo "app-launcher: fzf not installed (use --list)" >&2; exit 0; }
 
 sel="$(printf '%s\n' "${rows[@]}" | fzf --reverse --height=100% --prompt='apps ❯ ' \
         --delimiter=$'\t' --with-nth=1 --ansi)" || exit 0
-cmd="$(printf '%s' "$sel" | cut -f3)"
-[[ -n "$cmd" ]] || exit 0
+key="$(printf '%s' "$sel" | cut -f2)"
+[[ -n "$key" ]] || exit 0
 
-# Launch in a floating popup, inheriting the project working dir.
-tmux display-popup -E -w 85% -h 85% -d "$PATH_DIR" "$cmd"
+build_launch_cmd() {
+  local target_key="$1"
+  local dir_q conf_q
+  dir_q="$(printf '%q' "$PATH_DIR")"
+  conf_q="$(printf '%q' "$CONF")"
+
+  case "$target_key" in
+    k9s)
+      cat <<EOF
+cd -- $dir_q
+cli=""
+if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
+ctx="none"; ns=""
+if [ -n "\$cli" ]; then
+  ctx="\$("\$cli" config current-context 2>/dev/null || echo none)"
+  ns="\$("\$cli" config view --minify --output 'jsonpath={..namespace}' 2>/dev/null || true)"
+fi
+printf 'Active Kubernetes Context:   %s\nActive Kubernetes Namespace: %s\nLaunch Mode:                 k9s --readonly\n' "\$ctx" "\${ns:-default}"
+printf 'Press Enter to open k9s --readonly (Ctrl-C to cancel)... '
+read -r _
+exec k9s --readonly
+EOF
+      ;;
+    lazydocker)
+      cat <<EOF
+cd -- $dir_q
+if command -v podman >/dev/null 2>&1; then
+  rl="\$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null || echo unknown)"
+  conn="\$(podman system connection list --format '{{.Name}}{{if .Default}}*{{end}}' 2>/dev/null | tr '\n' ' ' || true)"
+  printf 'Active Container Runtime: podman (rootless=%s)  Connections: %s\n' "\$rl" "\${conn:-local}"
+elif command -v docker >/dev/null 2>&1; then
+  printf 'Active Container Runtime: docker (%s)\n' "\$(docker context show 2>/dev/null || echo default)"
+fi
+printf 'Press Enter to open lazydocker (Ctrl-C to cancel)... '
+read -r _
+exec lazydocker
+EOF
+      ;;
+    ssh-window)
+      cat <<EOF
+printf 'SSH Policy: Plain remote SSH window (never injects local Fish/Neovim configs)\n'
+if [ -x $conf_q/ssh-window ]; then
+  exec bash $conf_q/ssh-window
+else
+  read -r -p 'SSH destination: ' dest || exit 1
+  if [[ -z "\$dest" || "\$dest" == -* || "\$dest" == +* || "\$dest" == *[[:space:]]* || ! "\$dest" =~ ^[A-Za-z0-9_][A-Za-z0-9._@:/-]*\$ ]]; then
+    echo "ssh-window: invalid target" >&2; exit 1
+  fi
+  exec ssh -- "\$dest"
+fi
+EOF
+      ;;
+    harlequin)
+      cat <<EOF
+cd -- $dir_q
+printf 'Harlequin SQL IDE (defaulting to --read-only)\n'
+exec harlequin --read-only
+EOF
+      ;;
+    gping)
+      printf 'cd -- %s && exec gping 1.1.1.1\n' "$dir_q"
+      ;;
+    trip)
+      printf 'cd -- %s && exec trip 1.1.1.1\n' "$dir_q"
+      ;;
+    just-list)
+      cat <<EOF
+cd -- $dir_q
+just --list 2>&1 || true
+printf '\nPress Enter to close... '
+read -r _
+EOF
+      ;;
+    fastfetch)
+      cat <<EOF
+cd -- $dir_q
+fastfetch
+printf '\nPress Enter to close... '
+read -r _
+EOF
+      ;;
+    dust)
+      cat <<EOF
+cd -- $dir_q
+dust -d 2
+printf '\nPress Enter to close... '
+read -r _
+EOF
+      ;;
+    tldr)
+      cat <<EOF
+cd -- $dir_q
+read -r -p 'tldr page: ' page || exit 0
+[ -n "\$page" ] && tldr -- "\$page" | \${PAGER:-less -R}
+EOF
+      ;;
+    opencode|agy|codex)
+      cat <<EOF
+if [ -x $conf_q/scripts/ai-launch ]; then
+  exec $conf_q/scripts/ai-launch $(printf '%q' "$target_key") --dir $dir_q
+else
+  cd -- $dir_q && exec $(printf '%q' "$target_key")
+fi
+EOF
+      ;;
+    *)
+      printf 'cd -- %s && exec %s\n' "$dir_q" "$(printf '%q' "$target_key")"
+      ;;
+  esac
+}
+
+launch_script="$(build_launch_cmd "$key")"
+
+if [[ -n "${TMUX:-}" ]] && have tmux; then
+  tmux display-popup -E -w 85% -h 85% -d "$PATH_DIR" "bash -c $(printf '%q' "$launch_script")"
+else
+  exec bash -c "$launch_script"
+fi

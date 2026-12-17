@@ -13,7 +13,7 @@ Install tools for the ecosystems you develop in; plugin revisions and external b
 | Infrastructure & DevOps | `yaml-language-server` (`yamlls`), `docker-langserver`, `docker-compose-langserver`, `helm_ls`, `ansible-language-server` + Ansible, `terraform` + `terraform-ls` and optional `tflint`, `nil` + `nixfmt`, `bash-language-server` + `shellcheck` + `shfmt`, `hadolint`, `yamllint`. |
 | Fish and SQL | `fish` for syntax checks, `fish_indent` for formatting, and `sqlfluff` for SQL linting and formatting. SQLFluff can come from a project Python environment or `PATH`. |
 | Web & config | `lua-language-server` + `stylua`, TypeScript 7+ (`tsc`) or older TypeScript with `typescript-language-server`, `vscode-html/css/json-language-server`, `prettier`, `taplo`, `lemminx`, `cmake-language-server`, `marksman`, `groovyls`. |
-| Optional workflows | `lazygit`, `tmux` (`vim-tmux-navigator`), OpenSSH (`oil-ssh://`). |
+| Optional workflows | `tmux` (`vim-tmux-navigator`), OpenSSH (`oil-ssh://`), `delta` / `difft` (terminal Git diffs). |
 
 For Ansible, Bash, Compose, CSS, HTML, JSON, TypeScript, and YAML, Neovim looks for the server in `node_modules/.bin` at the LSP root and then in parent directories up to the Git root. Outside Git, the nearest Node lockfile or `pnpm-workspace.yaml` bounds that search. Inherited `PATH` and then Mason supply the fallback.
 

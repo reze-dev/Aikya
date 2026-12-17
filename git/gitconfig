@@ -1,0 +1,76 @@
+# AIKYA Managed Base Git Configuration
+#
+# Personal identity ([user]), signing keys, and credentials belong in
+# unmanaged ~/.gitconfig.local (included at the bottom of this file).
+# Theme colors for delta live in ~/.cache/aikya/theme/delta.gitconfig.
+
+[init]
+	defaultBranch = main
+
+[core]
+	pager = delta
+	excludesfile = ~/.config/git/ignore
+	quotepath = false
+
+[interactive]
+	diffFilter = delta --color-only
+
+[delta]
+	navigate = true
+	side-by-side = true
+	line-numbers = true
+	hyperlinks = true
+	tabs = 4
+
+[merge]
+	conflictstyle = zdiff3
+
+[diff]
+	algorithm = histogram
+	colorMoved = default
+	renames = copies
+	tool = difftastic
+
+[difftool]
+	prompt = false
+
+[difftool "difftastic"]
+	cmd = "difft \"$LOCAL\" \"$REMOTE\""
+
+[pager]
+	difftool = true
+
+[rerere]
+	enabled = true
+	autoupdate = false
+
+[pull]
+	ff = only
+
+[fetch]
+	prune = true
+
+[push]
+	default = simple
+
+[rebase]
+	autoStash = false
+
+[status]
+	showUntrackedFiles = all
+
+[alias]
+	dft = -c diff.external=difft diff
+	dlog = -c diff.external=difft log -p --ext-diff
+	dshow = -c diff.external=difft show --ext-diff
+	st = status -sb
+	lg = log --oneline --graph --decorate -30
+	wt = worktree list
+
+# Runtime-generated Rosé Pine dark/light delta palette (M10 theme-switch)
+[include]
+	path = ~/.cache/aikya/theme/delta.gitconfig
+
+# Unmanaged personal Git identity, signing, and credentials (never clobbered by sync)
+[include]
+	path = ~/.gitconfig.local

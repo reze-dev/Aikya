@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# sessionizer · fast, project-aware session create/attach.
+# sessionizer · fast, worktree-aware project session create/attach.
 #
-# - Discovers projects with fd (respects .gitignore, skips heavy dirs),
-#   caches results, fuzzy-selects with fzf.
+# - Discovers projects with fd (or POSIX find fallback when fd is absent),
+#   caches results, and enriches picker lists with read-only zoxide query -l
+#   frecent directories deduplicated after discovered project roots.
+# - Differentiates multiple Git worktrees of the same repository cleanly:
+#   canonical path hashing yields distinct session names, refuses collisions,
+#   and tags [worktree] vs [project] vs [zoxide] labels.
 # - Idempotent: attaching to an existing project reuses its session.
-# - Stable identity: session name = sanitized basename + short path hash,
-#   so projects with identical directory names never collide.
 # - Works inside and outside tmux. Handles spaces/Unicode/symlinks.
 # - Explicit project opens use the designated editor helper (private nvim
 #   socket + verified session metadata). Startup recovery and the HOME
 #   runway are shell-only and never auto-open an editor.
 #
 # Usage:
-#   sessionizer                 # pick a project (discover + create/attach)
-#   sessionizer --sessions      # switch between existing tmux sessions
-#   sessionizer --recent        # recent projects (from cache mtime order)
-#   sessionizer --refresh       # rebuild the project cache
-#   sessionizer <path>          # open a specific directory
-#   sessionizer --startup <path># print attach target for this path (no attach)
+#   sessionizer                   # pick a project (discover + create/attach)
+#   sessionizer --pick            # same as interactive project pick
+#   sessionizer --list            # print deduplicated labeled candidates
+#   sessionizer --sessions        # switch between existing tmux sessions
+#   sessionizer --recent          # recent projects (from cache mtime order)
+#   sessionizer --refresh         # rebuild the project cache
+#   sessionizer <path>            # open a specific directory
+#   sessionizer --startup <path>  # print attach target for this path (no attach)
 #   sessionizer --attach-existing <path>  # attach only if a session exists
-#   sessionizer --fallback      # create/attach the shell-only HOME runway
+#   sessionizer --fallback        # create/attach the shell-only HOME runway
 set -euo pipefail
 
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
@@ -74,7 +78,7 @@ find_session_by_path() {
   return 1
 }
 
-# Build the project cache (directories containing .git, or any dir).
+# Build the project cache (with fd, or POSIX find fallback on minimal hosts).
 build_cache() (
   mkdir -p "$CACHE_DIR"
   local tmp; tmp="$(mktemp "$CACHE_DIR/.projects.XXXXXX")"
@@ -82,14 +86,24 @@ build_cache() (
   local -a roots
   IFS=: read -r -a roots <<<"$SEARCH_DIRS"
   local d
+  local have_fd=0
+  command -v fd >/dev/null 2>&1 && have_fd=1
   for d in "${roots[@]}"; do
     [[ -d "$d" ]] || continue
-    # depth-limited, ignore-aware, skip heavy/sensitive trees.
-    fd --absolute-path --type d --hidden --no-require-git \
-       --exclude '.git' --exclude 'node_modules' --exclude '.cache' \
-       --exclude 'target' --exclude '.venv' --exclude 'venv' \
-       --exclude '.local' --exclude '.mozilla' \
-       --max-depth 5 . "$d" --exec-batch realpath -e -- >>"$tmp" || return 1
+    if (( have_fd )); then
+      # depth-limited, ignore-aware, skip heavy/sensitive trees.
+      fd --absolute-path --type d --hidden --no-require-git \
+         --exclude '.git' --exclude 'node_modules' --exclude '.cache' \
+         --exclude 'target' --exclude '.venv' --exclude 'venv' \
+         --exclude '.local' --exclude '.mozilla' \
+         --max-depth 5 . "$d" --exec-batch realpath -e -- >>"$tmp" || return 1
+    else
+      find "$d" -maxdepth 5 \
+        \( -name '.git' -o -name 'node_modules' -o -name '.cache' \
+           -o -name 'target' -o -name '.venv' -o -name 'venv' \
+           -o -name '.local' -o -name '.mozilla' \) -prune \
+        -o -type d -exec realpath -e -- {} + >>"$tmp" 2>/dev/null || true
+    fi
   done
   # Publish only the finished, deduplicated list.
   sort -u -o "$tmp" "$tmp"
@@ -104,12 +118,70 @@ cache_is_fresh() {
   (( age < CACHE_TTL ))
 }
 
-# Preview for fzf: show git status/branch or a short listing.
+# Classify a canonical directory as [worktree] (linked git worktree) or [project].
+classify_project_dir() {
+  local dir="$1"
+  if [[ -f "$dir/.git" ]] && command -v git >/dev/null 2>&1; then
+    local gdir cdir cg cc
+    gdir="$(git -C "$dir" rev-parse --git-dir 2>/dev/null || true)"
+    cdir="$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "$gdir" && -n "$cdir" ]]; then
+      cg="$(cd "$dir" && realpath -e -- "$gdir" 2>/dev/null || true)"
+      cc="$(cd "$dir" && realpath -e -- "$cdir" 2>/dev/null || true)"
+      if [[ -n "$cg" && -n "$cc" && "$cg" != "$cc" ]]; then
+        printf '[worktree]\n'
+        return 0
+      fi
+    fi
+  fi
+  printf '[project]\n'
+}
+
+# Emit `<label>\t<canon_path>` for discovered project roots followed by
+# deduplicated read-only zoxide frecent directories (`zoxide query -l`).
+emit_picker_entries() {
+  local -A seen=()
+  local p canon label
+
+  if [[ -f "$CACHE" ]]; then
+    while IFS= read -r p; do
+      [[ -n "$p" && -d "$p" ]] || continue
+      canon="$(realpath -e -- "$p" 2>/dev/null || true)"
+      [[ -n "$canon" && -z "${seen["$canon"]+x}" ]] || continue
+      seen["$canon"]=1
+      label="$(classify_project_dir "$canon")"
+      printf '%s\t%s\n' "$label" "$canon"
+    done <"$CACHE"
+  fi
+
+  if command -v zoxide >/dev/null 2>&1; then
+    while IFS= read -r p; do
+      [[ -n "$p" && -d "$p" ]] || continue
+      canon="$(realpath -e -- "$p" 2>/dev/null || true)"
+      [[ -n "$canon" && -z "${seen["$canon"]+x}" ]] || continue
+      seen["$canon"]=1
+      printf '[zoxide]\t%s\n' "$canon"
+    done < <(zoxide query -l 2>/dev/null || true)
+  fi
+}
+
+# Preview for fzf: show git status/branch/worktree or a short listing.
 preview() {
   local p="$1"
-  if git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    local b; b="$(git -C "$p" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '?')"
-    printf '  %s @ %s\n' "$(basename "$p")" "$b"
+  if command -v git >/dev/null 2>&1 && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    local b gdir cdir cg cc repo wt_tag=""
+    b="$(git -C "$p" symbolic-ref --quiet --short HEAD 2>/dev/null || git -C "$p" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    gdir="$(git -C "$p" rev-parse --git-dir 2>/dev/null || true)"
+    cdir="$(git -C "$p" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "$gdir" && -n "$cdir" ]]; then
+      cg="$(cd "$p" && realpath -e -- "$gdir" 2>/dev/null || true)"
+      cc="$(cd "$p" && realpath -e -- "$cdir" 2>/dev/null || true)"
+      if [[ -n "$cg" && -n "$cc" && "$cg" != "$cc" ]]; then
+        repo="$(basename "$(dirname "$cc")")"
+        wt_tag=" [worktree: $repo]"
+      fi
+    fi
+    printf '  %s @ %s%s\n' "$(basename "$p")" "$b" "$wt_tag"
     git -C "$p" --no-pager log --oneline -5 2>/dev/null | sed 's/^/    /'
   else
     printf '  %s\n' "$(basename "$p")"
@@ -118,6 +190,7 @@ preview() {
 }
 
 pick_sessions() {
+  command -v fzf >/dev/null 2>&1 || die "fzf is required for interactive session picking"
   tmux list-sessions -F '#{session_name}	#{session_path}' 2>/dev/null \
     | fzf --delimiter='\t' --with-nth=1 --reverse --height=100% \
           --prompt='session ❯ ' --preview-window=up:50% \
@@ -136,7 +209,7 @@ ensure_session_shell() {
     session_path_is "$name" "$canonical" || return 1
     return 0
   fi
-  if ! error="$(tmux new-session -d -s "$name" -c "$path" -n shell 2>&1)"; then
+  if ! error="$(tmux new-session -d -s "$name" -c "$canonical" -n shell 2>&1)"; then
     [[ "$error" == "duplicate session: $name" ]] || die "$error"
     session_path_is "$name" "$canonical" || return 1
   fi
@@ -174,6 +247,9 @@ open_path() {
   # different project's session.
   ensure_session_shell "$path" "$name" \
     || die "session name collision: $name does not point at $path"
+  if [[ -x "$CONF/scripts/git-branch" ]]; then
+    "$CONF/scripts/git-branch" --set "$name:" >/dev/null 2>&1 || true
+  fi
   maybe_start_editor "$name" "$path"
   attach_session "$name"
 }
@@ -221,8 +297,13 @@ main() {
       if inside_tmux; then tmux switch-client -t "=$s"; else exec tmux attach -t "=$s"; fi
       ;;
     --refresh) build_cache; log "cache rebuilt: $CACHE";;
+    --list)
+      cache_is_fresh || build_cache
+      emit_picker_entries
+      ;;
     --recent)
       cache_is_fresh || build_cache
+      command -v fzf >/dev/null 2>&1 || die "fzf is required for interactive picking"
       local p; p="$(tac "$CACHE" | fzf --reverse --height=100% --prompt='recent ❯ ' \
         --with-shell='bash -c' --preview="$(declare -f preview); preview {}")" || exit 0
       [[ -n "$p" ]] && open_path "$p"
@@ -241,14 +322,16 @@ main() {
       runway_session || die "reserved runway name points at a different directory"
       attach_session "$RUNWAY_NAME"
       ;;
-    --*) die "unknown option: $1";;
-    "") # interactive pick
+    --pick|"") # interactive pick (project roots + deduplicated zoxide)
       cache_is_fresh || build_cache
+      command -v fzf >/dev/null 2>&1 || die "fzf is required for interactive picking"
       local p
-      p="$(fzf --reverse --height=100% --prompt='project ❯ ' \
-            --with-shell='bash -c' --preview="$(declare -f preview); preview {}" <"$CACHE")" || exit 0
+      p="$(emit_picker_entries | fzf --delimiter='\t' --with-nth=1,2 --reverse --height=100% \
+            --prompt='project ❯ ' --with-shell='bash -c' \
+            --preview="$(declare -f preview); preview {2}" | cut -f2)" || exit 0
       [[ -n "$p" ]] && open_path "$p"
       ;;
+    --*) die "unknown option: $1";;
     *) open_path "$1";;
   esac
 }

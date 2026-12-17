@@ -1,0 +1,23 @@
+[metadata]
+name = "docs"
+description = "Browse local project Markdown documentation (runbooks, ADRs, READMEs)"
+
+[source]
+command = "if command -v fd >/dev/null 2>&1; then fd --type f --strip-cwd-prefix --extension md --extension markdown --exclude .git --exclude node_modules --exclude target --exclude .venv --exclude .cache; else find . \\( -path '*/.git' -o -path '*/node_modules' -o -path '*/target' -o -path '*/.venv' -o -path '*/.cache' \\) -prune -o -type f \\( -name '*.md' -o -name '*.markdown' \\) -print | sed 's|^\\./||'; fi"
+
+[preview]
+command = "if command -v glow >/dev/null 2>&1; then glow -s \"${GLOW_STYLE:-dark}\" -w \"${FZF_PREVIEW_COLUMNS:-80}\" -- '{}'; elif command -v bat >/dev/null 2>&1; then bat -n --color=always --line-range=:250 -- '{}'; else head -n 250 -- '{}' 2>/dev/null || cat -- '{}'; fi"
+
+[keybindings]
+ctrl-e = "actions:edit"
+ctrl-g = "actions:glow"
+
+[actions.edit]
+description = "Open selected doc in managed or local Neovim"
+command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
+mode = "execute"
+
+[actions.glow]
+description = "Open selected doc in fullscreen glow pager (or less)"
+command = "if command -v glow >/dev/null 2>&1; then exec glow -s \"${GLOW_STYLE:-dark}\" -p -- '{}'; elif command -v less >/dev/null 2>&1; then exec less -- '{}'; else exec cat -- '{}'; fi"
+mode = "execute"

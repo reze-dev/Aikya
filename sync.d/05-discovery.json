@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "name": "05-discovery",
+  "description": "Discovery and routing (Television config + channels, headless Neovim PID probe, Superfile & tv-popup routing)",
+  "files": [
+    {
+      "source": "television/config.toml",
+      "target": ".config/television/config.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/code.toml",
+      "target": ".config/television/cable/code.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/dirs.toml",
+      "target": ".config/television/cable/dirs.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/files.toml",
+      "target": ".config/television/cable/files.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/projects.toml",
+      "target": ".config/television/cable/projects.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/tmux-sessions.toml",
+      "target": ".config/television/cable/tmux-sessions.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/tmux-windows.toml",
+      "target": ".config/television/cable/tmux-windows.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/zoxide.toml",
+      "target": ".config/television/cable/zoxide.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/editor-pid.lua",
+      "target": ".config/tmux/scripts/editor-pid.lua",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/probe-pid",
+      "target": ".config/tmux/scripts/probe-pid",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/spf-editor",
+      "target": ".config/tmux/scripts/spf-editor",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/spf-route",
+      "target": ".config/tmux/scripts/spf-route",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/tv-popup",
+      "target": ".config/tmux/scripts/tv-popup",
+      "mode": "0755"
+    }
+  ]
+}

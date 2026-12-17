@@ -1,0 +1,17 @@
+[metadata]
+name = "tldr"
+description = "Browse tealdeer (tldr) offline command cheatsheets"
+
+[source]
+command = "if command -v tldr >/dev/null 2>&1; then out=\"$(tldr --list 2>/dev/null)\" && [ -n \"$out\" ] && printf '%s\\n' \"$out\" || true; fi"
+
+[preview]
+command = "if command -v tldr >/dev/null 2>&1; then out=\"$(tldr --color always -- '{}' 2>/dev/null)\" && printf '%s\\n' \"$out\" || printf 'tldr page unavailable for %s (run: tldr --update)\\n' '{}'; else printf 'tealdeer (tldr) is not installed\\n'; fi"
+
+[keybindings]
+ctrl-g = "actions:pager"
+
+[actions.pager]
+description = "Open tldr page in pager"
+command = "if command -v tldr >/dev/null 2>&1; then exec tldr --pager -- '{}'; else printf 'tealdeer (tldr) is not installed\\n' >&2; exit 1; fi"
+mode = "execute"

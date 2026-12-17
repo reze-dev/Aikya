@@ -1,0 +1,88 @@
+[metadata]
+name = "containers"
+description = "Read-only inspection of Podman/Docker containers, images, volumes, and networks"
+
+[source]
+command = [
+  { name = "Containers", run = '''sh -c '
+rt=""
+if command -v podman >/dev/null 2>&1; then rt=podman; elif command -v docker >/dev/null 2>&1; then rt=docker; fi
+if [ -z "$rt" ]; then
+  printf "info\tnone\t(missing)\tpodman/docker not installed\n"
+  exit 0
+fi
+"$rt" ps -a --format "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}" 2>/dev/null | while IFS="$(printf "\t")" read -r id name image status; do
+  [ -n "$id" ] || continue
+  printf "container\t%s\t%s\t%s (%s) — %s\n" "$rt" "$id" "$name" "$image" "$status"
+done || true
+' ''' },
+  { name = "Images", run = '''sh -c '
+rt=""
+if command -v podman >/dev/null 2>&1; then rt=podman; elif command -v docker >/dev/null 2>&1; then rt=docker; fi
+if [ -z "$rt" ]; then
+  printf "info\tnone\t(missing)\tpodman/docker not installed\n"
+  exit 0
+fi
+"$rt" images --format "{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}" 2>/dev/null | while IFS="$(printf "\t")" read -r id repo size; do
+  [ -n "$id" ] || continue
+  printf "image\t%s\t%s\t%s (%s)\n" "$rt" "$id" "$repo" "$size"
+done || true
+' ''' },
+  { name = "Volumes", run = '''sh -c '
+rt=""
+if command -v podman >/dev/null 2>&1; then rt=podman; elif command -v docker >/dev/null 2>&1; then rt=docker; fi
+if [ -z "$rt" ]; then
+  printf "info\tnone\t(missing)\tpodman/docker not installed\n"
+  exit 0
+fi
+"$rt" volume ls --format "{{.Name}}\t{{.Driver}}" 2>/dev/null | while IFS="$(printf "\t")" read -r name drv; do
+  [ -n "$name" ] || continue
+  printf "volume\t%s\t%s\tdriver=%s\n" "$rt" "$name" "$drv"
+done || true
+' ''' },
+  { name = "Networks", run = '''sh -c '
+rt=""
+if command -v podman >/dev/null 2>&1; then rt=podman; elif command -v docker >/dev/null 2>&1; then rt=docker; fi
+if [ -z "$rt" ]; then
+  printf "info\tnone\t(missing)\tpodman/docker not installed\n"
+  exit 0
+fi
+"$rt" network ls --format "{{.Name}}\t{{.Driver}}" 2>/dev/null | while IFS="$(printf "\t")" read -r name drv; do
+  [ -n "$name" ] || continue
+  printf "network\t%s\t%s\tdriver=%s\n" "$rt" "$name" "$drv"
+done || true
+' ''' },
+]
+no_sort = true
+display = "[{split:\t:0}/{split:\t:1}]  {split:\t:2}  {split:\t:3}"
+output = "{split:\t:2}"
+
+[preview]
+command = '''sh -c '
+kind="$1"; rt="$2"; target="$3"
+if [ "$kind" = "info" ] || [ -z "$rt" ] || ! command -v "$rt" >/dev/null 2>&1; then
+  printf "Container runtime unavailable.\nInstall podman or docker for live container inspection.\n"
+  exit 0
+fi
+if [ "$rt" = "podman" ]; then
+  rootless="$(podman info --format "{{.Host.Security.Rootless}}" 2>/dev/null || echo unknown)"
+  conn="$(podman system connection list --format "{{.Name}}{{if .Default}}*{{end}}" 2>/dev/null | tr "\n" " " || true)"
+  printf "Runtime: podman (rootless=%s)  Connections: %s\n" "$rootless" "${conn:-local}"
+else
+  printf "Runtime: %s\n" "$rt"
+fi
+printf "Target:  %s (%s)\n---\n" "$target" "$kind"
+case "$kind" in
+  container)
+    "$rt" logs --tail 40 -- "$target" 2>&1 || true
+    printf "\n--- inspect (read-only) ---\n"
+    "$rt" inspect -- "$target" 2>/dev/null | head -n 45 || true
+    ;;
+  image)     "$rt" image inspect -- "$target" 2>/dev/null | head -n 60 || true ;;
+  volume)    "$rt" volume inspect -- "$target" 2>/dev/null | head -n 60 || true ;;
+  network)   "$rt" network inspect -- "$target" 2>/dev/null | head -n 60 || true ;;
+esac
+' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '''
+
+[ui]
+preview_panel = { header = "Container Inspection (read-only): {split:\t:2}" }

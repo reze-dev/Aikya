@@ -5,7 +5,10 @@ config=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 data=$(nvim --headless -u NONE -i NONE '+lua io.write(vim.fn.stdpath("data"))' '+qa!')
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
+export XDG_CONFIG_HOME="$fixture/cfg"
 export XDG_DATA_HOME="$fixture/data" XDG_STATE_HOME="$fixture/state" NVIM_SMOKE_ROOT="$fixture" NVIM_SMOKE_CONFIG="$config"
+mkdir -p "$XDG_CONFIG_HOME"
+ln -s -- "$config" "$XDG_CONFIG_HOME/nvim"
 mkdir -p "$XDG_DATA_HOME/nvim" "$fixture/project/sub" "$fixture/other"
 for dir in site mason treesitter; do
   if [ -d "$data/$dir" ]; then

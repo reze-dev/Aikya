@@ -31,7 +31,8 @@ sock_dir="$(dirname -- "$sock")"
   echo "editor-run: unsafe socket directory: $sock_dir" >&2
   exit 2
 }
-[[ "$(basename -- "$sock")" == nvim-*.sock ]] || {
+sock_base="$(basename -- "$sock")"
+[[ "$sock_base" == nvim-managed-*.sock || "$sock_base" == nvim-*.sock ]] || {
   echo "editor-run: unexpected socket name: $sock" >&2
   exit 2
 }

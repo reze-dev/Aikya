@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dashboard · optional, non-blocking workstation entry point.
 # Shows fastfetch + tmux sessions + recent projects. No network, no daemons.
-# Dismiss with any key (fzf acts as the pager/navigation layer).
+# Dismiss with any key (fzf acts as the pager/navigation layer when present).
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 # shellcheck source=/dev/null
@@ -24,9 +24,13 @@ if [[ -f "$CACHE" ]]; then
 fi
 echo "  quick keys:  prefix+f project · prefix+s sessions · prefix+a apps · prefix+D dashboard"
 echo
-echo "  (press Enter to open the project sessionizer, Esc to close)"
-read -r -t 0.001 _ 2>/dev/null || true
 
-# Offer to jump into the sessionizer on Enter via fzf confirmation.
-choice="$(printf 'Open sessionizer\nClose\n' | fzf --reverse --height=40% --prompt='dashboard ❯ ')" || exit 0
-[[ "$choice" == "Open sessionizer" ]] && exec "$CONF/scripts/sessionizer"
+if command -v fzf >/dev/null 2>&1; then
+  echo "  (press Enter to open the project sessionizer, Esc to close)"
+  read -r -t 0.001 _ 2>/dev/null || true
+  choice="$(printf 'Open sessionizer\nClose\n' | fzf --reverse --height=40% --prompt='dashboard ❯ ')" || exit 0
+  [[ "$choice" == "Open sessionizer" ]] && exec "$CONF/scripts/sessionizer"
+else
+  echo "  (press Enter to close)"
+  read -r _ 2>/dev/null || true
+fi

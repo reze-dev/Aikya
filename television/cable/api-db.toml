@@ -1,0 +1,85 @@
+[metadata]
+name = "api-db"
+description = "Read-only API/HTTP clients (posting, atac, xh) and SQLite/DuckDB/DB explorer (harlequin)"
+
+[source]
+command = [
+  { name = "Tools", run = '''sh -c '
+emit_tool() {
+  bin="$1"; role="$2"; desc="$3"
+  if command -v "$bin" >/dev/null 2>&1; then
+    printf "tool\t%s\t%s\t[installed] %s\n" "$bin" "$role" "$desc"
+  else
+    printf "missing\t%s\t%s\t[unavailable] %s\n" "$bin" "$role" "$desc"
+  fi
+}
+emit_tool posting   "API TUI"  "Terminal HTTP API client (posting)"
+emit_tool atac      "API TUI"  "Offline terminal API client (atac)"
+emit_tool harlequin "SQL TUI"  "Terminal SQL IDE (defaults --read-only)"
+emit_tool xh        "HTTP CLI" "Friendly HTTP client (xh --headers / GET)"
+emit_tool curl      "HTTP CLI" "Standard curl HTTP client"
+emit_tool sqlite3   "SQL CLI"  "SQLite CLI (-readonly)"
+emit_tool duckdb    "SQL CLI"  "DuckDB CLI (-readonly)"
+' ''' },
+  { name = "Workspace Specs & DBs", run = '''sh -c '
+if command -v fd >/dev/null 2>&1; then
+  fd --type f --max-depth 4 --exclude .git --exclude node_modules --exclude target \
+     -e http -e rest -e sqlite -e sqlite3 -e db -e duckdb . 2>/dev/null
+  fd --type f --max-depth 4 --exclude .git --exclude node_modules \
+     "^(openapi|swagger)\\.(ya?ml|json)$" . 2>/dev/null
+else
+  find . -maxdepth 4 \( -name "*.http" -o -name "*.rest" -o -name "*.sqlite" -o -name "*.sqlite3" -o -name "*.db" -o -name "*.duckdb" -o -name "openapi.*" -o -name "swagger.*" \) -print 2>/dev/null | sed "s|^\\./||"
+fi | while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case "$f" in
+    *.sqlite|*.sqlite3|*.db|*.duckdb)
+      printf "db\t%s\tDatabase\tRead-only preview / harlequin --read-only\n" "$f" ;;
+    *)
+      printf "spec\t%s\tAPI Spec\tHTTP/OpenAPI definition\n" "$f" ;;
+  esac
+done || true
+' ''' },
+]
+no_sort = true
+display = "[{split:\t:2}]  {split:\t:1}  —  {split:\t:3}"
+output = "{split:\t:1}"
+
+[preview]
+command = '''sh -c '
+kind="$1"; target="$2"; role="$3"; desc="$4"
+case "$kind" in
+  tool|missing)
+    printf "Tool:   %s (%s)\nStatus: %s\n\n" "$target" "$role" "$desc"
+    if [ "$kind" = "tool" ]; then
+      printf "Path:   %s\n" "$(command -v "$target" 2>/dev/null || echo unknown)"
+      case "$target" in
+        harlequin) printf "Safe default: harlequin --read-only <db_path>\n" ;;
+        xh)        printf "Safe default: xh --headers GET <url>\n" ;;
+        sqlite3)   printf "Safe default: sqlite3 -readonly <db_path>\n" ;;
+        duckdb)    printf "Safe default: duckdb -readonly <db_path>\n" ;;
+        posting)   printf "Launch TUI:   posting\n" ;;
+        atac)      printf "Launch TUI:   atac\n" ;;
+      esac
+    else
+      printf "Optional tool not installed on current PATH.\n"
+    fi
+    ;;
+  spec)
+    printf "API File: %s (read-only preview)\n---\n" "$target"
+    if command -v bat >/dev/null 2>&1; then
+      bat -n --color=always --line-range=:200 -- "$target" 2>/dev/null || head -n 200 -- "$target"
+    else
+      head -n 200 -- "$target" 2>/dev/null || true
+    fi
+    ;;
+  db)
+    printf "Database File: %s\nMode:          Read-only metadata (not opened automatically)\n---\n" "$target"
+    ls -lh -- "$target" 2>/dev/null || true
+    command -v file >/dev/null 2>&1 && file -- "$target" 2>/dev/null || true
+    printf "\nInspect safely with:\n  harlequin --read-only %s\n" "$target"
+    ;;
+esac
+' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '{split:\t:3}' '''
+
+[ui]
+preview_panel = { header = "API & Database (read-only): {split:\t:1}" }

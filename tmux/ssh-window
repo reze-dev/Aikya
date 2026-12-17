@@ -1,5 +1,29 @@
 #!/usr/bin/env bash
-# OpenSSH resolves aliases, user names, ports and jump hosts as usual.
-read -r -p 'SSH destination (alias or user@host): ' destination || exit
-[[ -n $destination && $destination != -* && $destination != *[[:space:]]* ]] || exit 1
+# ssh-window · isolated remote SSH window without local config/tool injection.
+# Rejects empty targets, whitespace, globs/metacharacters, and leading '-' or '+'
+# (OpenSSH option injection). OpenSSH resolves aliases, user names, ports, and
+# jump hosts as usual.
+set -uo pipefail
+
+if (( $# > 1 )); then
+  echo "ssh-window: expected at most one destination argument" >&2
+  exit 2
+fi
+
+if (( $# == 0 )); then
+  read -r -p 'SSH destination (alias or user@host): ' destination || exit 1
+else
+  destination="$1"
+fi
+
+# Reject empty, leading '-'/'+', whitespace, globs (* ? [ ]), or shell metachars.
+if [[ -z "$destination" \
+   || "$destination" == -* \
+   || "$destination" == +* \
+   || "$destination" == *[[:space:]]* \
+   || ! "$destination" =~ ^[A-Za-z0-9_][A-Za-z0-9._@:/-]*$ ]]; then
+  echo "ssh-window: invalid SSH destination" >&2
+  exit 1
+fi
+
 exec ssh -- "$destination"

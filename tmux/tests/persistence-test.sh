@@ -3,14 +3,18 @@
 # Verifies session names, window names, pane counts (layout) and working
 # directories survive a server kill + restore. Never touches the live server.
 set -uo pipefail
+unset TMUX TMUX_PANE TMUX_ORIGIN_PANE TMUX_PLUGIN_MANAGER_PATH
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 R="${TMUX_RESURRECT_DIR:-$HOME/.tmux/plugins/tmux-resurrect/scripts}"
-STORE="/tmp/opencode/resurrect-test-$$"
+STORE="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-resurrect.XXXXXX")"
+TMP_TMX="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-pst-tmx.XXXXXX")"
+chmod 700 "$TMP_TMX"
+export TMUX_TMPDIR="$TMP_TMX"
 S1="pst1_$$"; S2="pst2_$$"
 PASS=0; FAIL=0
 ok(){ echo "  ✓ $*"; PASS=$((PASS+1)); }
 no(){ echo "  ✗ $*"; FAIL=$((FAIL+1)); }
-cleanup(){ tmux -L "$S1" kill-server 2>/dev/null || true; tmux -L "$S2" kill-server 2>/dev/null || true; rm -rf "$STORE"; }
+cleanup(){ tmux -L "$S1" kill-server 2>/dev/null || true; tmux -L "$S2" kill-server 2>/dev/null || true; rm -rf "$STORE" "$TMP_TMX"; }
 trap cleanup EXIT
 
 echo "persistence test (isolated sockets)"

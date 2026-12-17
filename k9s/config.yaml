@@ -1,0 +1,4 @@
+# managed by aikya
+k9s:
+  ui:
+    skin: aikya-active

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "name": "10-theme",
+  "description": "Unified dark/light Rosé Pine theme files (Kitty palettes, Bat config/themes, Fish theme hook, Neovim RPC helper, and drift-invariant runtime_theme_state allowlist)",
+  "files": [
+    {
+      "source": "kitty/rosepine-dark.conf",
+      "target": ".config/kitty/rosepine-dark.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "kitty/rosepine-light.conf",
+      "target": ".config/kitty/rosepine-light.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/conf.d/aikya-theme.fish",
+      "target": ".config/fish/conf.d/aikya-theme.fish",
+      "mode": "0644"
+    },
+    {
+      "source": "bat/config",
+      "target": ".config/bat/config",
+      "mode": "0644"
+    },
+    {
+      "source": "bat/themes/tmux-dark.tmTheme",
+      "target": ".config/bat/themes/tmux-dark.tmTheme",
+      "mode": "0644"
+    },
+    {
+      "source": "bat/themes/tmux-light.tmTheme",
+      "target": ".config/bat/themes/tmux-light.tmTheme",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/theme-rpc.lua",
+      "target": ".config/tmux/scripts/theme-rpc.lua",
+      "mode": "0644"
+    }
+  ],
+  "runtime_theme_state": [
+    {
+      "source": "kitty/active-theme.conf",
+      "target": ".config/kitty/active-theme.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "television/themes/aikya-active.toml",
+      "target": ".config/television/themes/aikya-active.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "superfile/theme/aikya-active.toml",
+      "target": ".config/superfile/theme/aikya-active.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "btop/themes/aikya-active.theme",
+      "target": ".config/btop/themes/aikya-active.theme",
+      "mode": "0644"
+    },
+    {
+      "source": "k9s/skins/aikya-active.yaml",
+      "target": ".config/k9s/skins/aikya-active.yaml",
+      "mode": "0644"
+    }
+  ]
+}

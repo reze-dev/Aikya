@@ -77,7 +77,7 @@ When Oil moves a marked file into another project, the original Harpoon slot fol
 | `[x` / `]x` | Previous/next Git conflict marker in the current file |
 | `Space gs` / `gr`, `gS` / `gR`, `gu` | Stage/reset hunk, stage/reset buffer, undo stage hunk |
 | `Space gp`, `gb`, `gB`, `gd`, `gD` | Preview hunk, blame line, toggle inline blame, diff this, diff `~` |
-| `Space gc`, `gH`, `gt`, `gg`, `gl` | Commits, file history, git status, Lazygit, Lazygit log. In commit and file history, Enter focuses the diff preview. |
+| `Space gc` (`gl`), `gH`, `gt` (`gg`) | Commits / git log, file history, git status (Snacks pickers). In commit and file history, Enter focuses the diff preview. |
 | `Space ut`, `un`, `uh`, `up`, `uw` | Live Base46 theme picker, dismiss notifications, Hardtime, Precognition, trim-whitespace toggle |
 | `Space uu` | Toggle Neovim 0.13 built-in `:Undotree` (`nvim.undotree`, lazy-loaded) |
 | `Space snl`, `snh`, `sna`, `snd` | Last message, notification history, all messages, dismiss notifications |
@@ -89,7 +89,7 @@ When Oil moves a marked file into another project, the original Harpoon slot fol
 | `[t` / `]t`, `Ctrl-Space`, Visual `Backspace` | TODO jumps, incremental Treesitter selection |
 | Visual/operator `s/S/R`, operator `r`, Cmdline `Ctrl-s` | Flash jump, Treesitter select, Treesitter search, remote Flash, toggle Flash search |
 
-To resolve a merge conflict, open Lazygit with `Space g g`, select the conflicted file in the Files panel, and press Enter. In the merge panel, move between sides with `j` and `k` and choose the highlighted side with Space, or press `b` to keep both. Neovim reloads the resolved file when you return to its unmodified buffer. [Lazygit merge keybindings](https://github.com/jesseduffield/lazygit/blob/v0.66.3/docs/keybindings/Keybindings_en.md#main-panel-merging)
+To resolve a merge conflict, jump between conflict markers with `]x` / `[x` (or pick conflicted files via `Space g t` / `Space g g`), compare against index/base with `Space g d` or Neovim's `:DiffTool`, or inspect diffs from Tmux with `Prefix g` (`delta` / `difft`).
 
 Visual `Space p` uses Neovim’s register-preserving put. It supports explicit registers, block replacement, and dot repeat.
 

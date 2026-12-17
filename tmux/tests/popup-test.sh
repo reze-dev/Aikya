@@ -2,14 +2,21 @@
 # popup-test · display-popup execution, cwd inheritance, focus/session safety.
 # Requires a client; a headless pty client is attached for the test.
 set -uo pipefail
+unset TMUX TMUX_PANE TMUX_ORIGIN_PANE TMUX_PLUGIN_MANAGER_PATH
+if [[ -z "${TERM:-}" || "${TERM:-}" == "dumb" ]]; then
+  export TERM="xterm-256color"
+fi
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="pop_$$"
-OUT="/tmp/opencode/popup-test-$$"
+TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-popup.XXXXXX")"
+mkdir -p "$TMP/tmx" && chmod 700 "$TMP/tmx"
+export TMUX_TMPDIR="$TMP/tmx"
+OUT="$TMP/popup-test"
 PASS=0; FAIL=0; CPID=""
 ok(){ echo "  ✓ $*"; PASS=$((PASS+1)); }
 no(){ echo "  ✗ $*"; FAIL=$((FAIL+1)); }
-cleanup(){ [[ -n "$CPID" ]] && kill "$CPID" 2>/dev/null || true; tmux -L "$S" kill-server 2>/dev/null || true; rm -f "$OUT"*; }
+cleanup(){ [[ -n "$CPID" ]] && kill "$CPID" 2>/dev/null || true; tmux -L "$S" kill-server 2>/dev/null || true; rm -rf "$TMP"; }
 trap cleanup EXIT
 
 echo "popup test (isolated socket)"

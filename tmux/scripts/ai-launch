@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# ai-launch · optional project-scoped Tmux launcher and sanitized pane capture
+# helper for installed AI CLI tools (opencode, agy, codex).
+#
+# Security & preservation invariants:
+#   - NEVER reads, writes, or alters ~/.config/opencode/, ~/.gemini/, ~/.codex/,
+#     configured models, credentials, or orchestration rules.
+#   - Captures sanitized pane output strictly under $XDG_RUNTIME_DIR (via
+#     integration_runtime_root), never legacy scratch paths.
+#   - Degrades gracefully (exit 0 with clear stderr notice) when an optional AI
+#     CLI binary is not installed.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ ! -r "$CONF/scripts/_integration.sh" ]]; then
+  _script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+  if [[ -n "$_script_dir" && -r "$_script_dir/_integration.sh" ]]; then
+    CONF="$(cd -- "$_script_dir/.." 2>/dev/null && pwd)"
+  fi
+fi
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+
+note() { printf 'ai-launch: %s\n' "$*" >&2; }
+die() { note "$*"; exit 2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ai-launch <opencode|agy|codex> [--window|--popup] [--pane PANE_ID] [--dir DIR] [--dry-run] [-- ARGS...]
+  ai-launch --list
+  ai-launch --capture [--pane PANE_ID] [--lines N] [--out FILE]
+EOF
+}
+
+resolve_pane() {
+  local explicit="${1:-}"
+  local p="${explicit:-${TMUX_ORIGIN_PANE:-}}"
+  if [[ -z "$p" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+    p="$TMUX_PANE"
+  fi
+  if [[ -n "$p" && ! "$p" =~ ^%[0-9]+$ ]]; then
+    die "invalid pane id: $p"
+  fi
+  printf '%s\n' "$p"
+}
+
+cmd_list() {
+  local tool path
+  for tool in opencode agy codex; do
+    if path="$(command -v "$tool" 2>/dev/null || true)" && [[ -n "$path" ]]; then
+      printf '%s\tinstalled\t%s\n' "$tool" "$path"
+    else
+      printf '%s\tmissing\t(optional AI CLI not installed)\n' "$tool"
+    fi
+  done
+}
+
+sanitize_stream() {
+  # Strip ANSI CSI/OSC/control sequences and CR while preserving tabs and newlines.
+  python3 -c '
+import re, sys
+data = sys.stdin.read()
+data = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", data)
+data = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", data)
+data = re.sub(r"\x1b[@-Z\\-_]", "", data)
+data = data.replace("\r\n", "\n").replace("\r", "")
+data = "".join(ch for ch in data if ch in ("\n", "\t") or ord(ch) >= 32)
+sys.stdout.write(data)
+' 2>/dev/null || tr -d '\r'
+}
+
+cmd_capture() {
+  local pane_arg="" lines="200" out_file=""
+  while (($# > 0)); do
+    case "$1" in
+      --pane)
+        (($# >= 2)) || die "missing argument after --pane"
+        pane_arg="$2"
+        shift 2
+        ;;
+      --lines)
+        (($# >= 2)) || die "missing argument after --lines"
+        [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "invalid --lines value: $2"
+        lines="$2"
+        shift 2
+        ;;
+      --out)
+        (($# >= 2)) || die "missing argument after --out"
+        out_file="$2"
+        shift 2
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        die "unknown --capture option: $1"
+        ;;
+    esac
+  done
+
+  [[ -n "${TMUX:-}" ]] || { note "not inside a tmux session; nothing to capture"; return 1; }
+  have tmux || { note "tmux is unavailable"; return 1; }
+
+  local pane
+  pane="$(resolve_pane "$pane_arg")"
+  [[ -n "$pane" ]] || die "no explicit pane id available for capture"
+
+  local root cap_dir session_name stamp raw
+  root="$(integration_runtime_root)" || { note "cannot create private runtime root"; return 1; }
+  cap_dir="$root/ai-captures"
+  mkdir -p -m 700 -- "$cap_dir"
+  chmod 700 -- "$cap_dir"
+
+  session_name="$(tmux display-message -p -t "$pane" '#{session_name}' 2>/dev/null || echo "session")"
+  session_name="$(integration_sanitize "$session_name")"
+  stamp="$(date +%Y%m%d-%H%M%S)-$$"
+
+  if [[ -z "$out_file" ]]; then
+    out_file="$cap_dir/${session_name}-${stamp}.txt"
+  else
+    [[ ! -L "$out_file" ]] || die "refusing symlink capture destination: $out_file"
+    [[ ! -e "$out_file" || -f "$out_file" ]] || die "refusing non-regular capture destination: $out_file"
+    local parent
+    parent="$(dirname -- "$out_file")"
+    [[ -d "$parent" && ! -L "$parent" ]] || die "invalid capture parent directory: $parent"
+  fi
+
+  raw="$(tmux capture-pane -p -S "-${lines}" -t "$pane" 2>/dev/null)" || {
+    note "failed to capture pane $pane"
+    return 1
+  }
+
+  printf '%s\n' "$raw" | sanitize_stream | integration_write_atomic "$out_file" 600 || {
+    note "failed to write capture file: $out_file"
+    return 1
+  }
+  printf '%s\n' "$out_file"
+}
+
+if (($# == 0)); then
+  usage >&2
+  exit 2
+fi
+
+case "$1" in
+  --list)
+    shift
+    (($# == 0)) || die "--list takes no extra arguments"
+    cmd_list
+    exit 0
+    ;;
+  --capture)
+    shift
+    cmd_capture "$@"
+    exit $?
+    ;;
+  -h|--help)
+    usage
+    exit 0
+    ;;
+esac
+
+tool="$1"
+shift
+case "$tool" in
+  opencode|agy|codex) ;;
+  *) die "unsupported AI CLI '$tool' (expected: opencode, agy, codex)" ;;
+esac
+
+launch_mode="window"
+pane_arg=""
+dir_arg=""
+dry_run=0
+extra_args=()
+
+while (($# > 0)); do
+  case "$1" in
+    --window)
+      launch_mode="window"
+      shift
+      ;;
+    --popup)
+      launch_mode="popup"
+      shift
+      ;;
+    --pane)
+      (($# >= 2)) || die "missing argument after --pane"
+      pane_arg="$2"
+      shift 2
+      ;;
+    --dir)
+      (($# >= 2)) || die "missing argument after --dir"
+      dir_arg="$2"
+      shift 2
+      ;;
+    --dry-run)
+      dry_run=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      extra_args=("$@")
+      break
+      ;;
+    *)
+      die "unknown option: $1 (use -- before tool arguments)"
+      ;;
+  esac
+done
+
+pane="$(resolve_pane "$pane_arg")"
+cwd=""
+session_id=""
+session_name=""
+
+if [[ -n "$dir_arg" ]]; then
+  [[ -d "$dir_arg" ]] || die "directory does not exist: $dir_arg"
+  cwd="$(realpath -e -- "$dir_arg")"
+elif [[ -n "${TMUX:-}" && -n "$pane" ]] && have tmux; then
+  cwd="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"
+  [[ -n "$cwd" && -d "$cwd" ]] || cwd="$PWD"
+  cwd="$(realpath -e -- "$cwd")"
+else
+  cwd="$(realpath -e -- "$PWD")"
+fi
+
+if [[ -n "${TMUX:-}" ]] && have tmux; then
+  if [[ -n "$pane" ]]; then
+    session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
+    session_name="$(tmux display-message -p -t "$pane" '#{session_name}' 2>/dev/null || true)"
+  else
+    session_id="$(tmux display-message -p '#{session_id}' 2>/dev/null || true)"
+    session_name="$(tmux display-message -p '#{session_name}' 2>/dev/null || true)"
+  fi
+fi
+
+bin_path="$(command -v "$tool" 2>/dev/null || true)"
+if [[ -z "$bin_path" ]]; then
+  if [[ "$dry_run" -eq 1 ]]; then
+    printf 'status=missing tool=%s mode=%s cwd=%s session=%s\n' \
+      "$tool" "$launch_mode" "$cwd" "${session_name:-none}"
+  fi
+  note "$tool is not installed (optional AI CLI; no provider configs modified)"
+  exit 0
+fi
+
+# Build tool argv cleanly without overriding any model, credential, or policy.
+tool_argv=("$bin_path")
+if [[ "$tool" == "opencode" && "${#extra_args[@]}" -eq 0 ]]; then
+  tool_argv+=("$cwd")
+elif [[ "${#extra_args[@]}" -gt 0 ]]; then
+  tool_argv+=("${extra_args[@]}")
+fi
+
+if [[ "$dry_run" -eq 1 ]]; then
+  printf 'status=ready tool=%s bin=%s mode=%s cwd=%s session=%s\n' \
+    "$tool" "$bin_path" "$launch_mode" "$cwd" "${session_name:-none}"
+  exit 0
+fi
+
+quoted_cmd="cd -- $(printf '%q' "$cwd") && exec"
+for arg in "${tool_argv[@]}"; do
+  quoted_cmd+=" $(printf '%q' "$arg")"
+done
+
+if [[ -n "${TMUX:-}" && -n "$session_id" ]] && have tmux; then
+  if [[ "$launch_mode" == "popup" ]]; then
+    exec tmux display-popup -E -w 85% -h 85% -d "$cwd" "$quoted_cmd"
+  else
+    exec tmux new-window -t "${session_id}:" -n "ai-${tool}" -c "$cwd" "$quoted_cmd"
+  fi
+fi
+
+cd -- "$cwd"
+exec "${tool_argv[@]}"

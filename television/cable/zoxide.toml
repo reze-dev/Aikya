@@ -1,0 +1,10 @@
+[metadata]
+name = "zoxide"
+description = "Browse frecent directories from zoxide (strictly read-only query)"
+
+[source]
+command = "if command -v zoxide >/dev/null 2>&1; then zoxide query -l 2>/dev/null || true; else printf '%s\\n' \"$HOME\"; fi"
+no_sort = true
+
+[preview]
+command = "if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --icons=auto --group-directories-first -- '{}'; else ls -la --color=always -- '{}' 2>/dev/null || ls -la -- '{}'; fi"

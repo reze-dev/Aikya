@@ -1,0 +1,1258 @@
+#!/usr/bin/env python3
+"""AIKYA backup-safe regular-file configuration sync CLI.
+
+Loads modular manifest fragments from sync.d/*.json in sorted order,
+deploys regular files atomically (refusing symlinks via O_NOFOLLOW + lstat),
+maintains 0700 timestamped preimage backups with manifest receipts, supports
+drift-invariant runtime_theme_state entries, and enforces a post-install
+sha256 fingerprint guard on rollback.
+
+Defaults to --dry-run (zero filesystem mutations).
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Iterator
+
+BACKUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+MODE_RE = re.compile(r"^0?[0-7]{3,4}$")
+
+BUILTIN_PRESERVED_PATTERNS = (
+    ".config/fish/fish_variables",
+    ".config/fish/user.fish",
+    ".gitconfig.local",
+    ".local/share/nvim",
+    ".local/share/nvim/*",
+    ".local/state/nvim",
+    ".local/state/nvim/*",
+    ".local/state/ude-*",
+    ".local/state/ude-*/*",
+    ".config/nushell",
+    ".config/nushell/*",
+    ".local/bin/nu",
+    ".config/lazygit",
+    ".config/lazygit/*",
+    "Notes",
+    "Notes/*",
+)
+
+ALLOWED_SUPERFILE_THEMES = frozenset(
+    {
+        ".config/superfile/theme/aikya-active.toml",
+        ".config/superfile/theme/tmux-dark.toml",
+        ".config/superfile/theme/tmux-light.toml",
+    }
+)
+
+
+class SyncError(Exception):
+    """Operational, validation, safety, lock, or rollback refusal (exit 1)."""
+
+
+class SyncUsageError(Exception):
+    """CLI argument or invocation syntax error (exit 2)."""
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    source: str
+    target: str
+    base: str  # "home" or "xdg_config"
+    rel: str  # path relative to base
+    mode: int
+    kind: str  # "managed" or "runtime_theme_state"
+    fragment: str
+
+
+@dataclass(frozen=True)
+class ResolvedRoots:
+    repo_root: Path
+    home: Path
+    xdg_config_home: Path
+    xdg_state_home: Path
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_regular_nofollow(path: Path, label: str) -> tuple[bytes, os.stat_result]:
+    """Read a regular non-symlink file using O_NOFOLLOW."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise SyncError(f"cannot open {label} ({path}): {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SyncError(f"{label} is not a regular file: {path}")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks), st
+    finally:
+        os.close(fd)
+
+
+def sha256_regular_nofollow(path: Path, label: str) -> tuple[str, int]:
+    data, st = read_regular_nofollow(path, label)
+    return sha256_bytes(data), stat.S_IMODE(st.st_mode)
+
+
+def is_within(path: Path, root: Path) -> bool:
+    for p_str, r_str in (
+        (os.path.abspath(path), os.path.abspath(root)),
+        (os.path.realpath(path), os.path.realpath(root)),
+    ):
+        try:
+            if os.path.commonpath([p_str, r_str]) == r_str:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def fsync_dir(path: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def check_safe_dir_stat(path: Path, st: os.stat_result, label: str) -> None:
+    if stat.S_ISLNK(st.st_mode):
+        raise SyncError(f"refusing symlinked {label}: {path}")
+    if not stat.S_ISDIR(st.st_mode):
+        raise SyncError(f"{label} is not a directory: {path}")
+    uid = os.geteuid()
+    if st.st_uid != uid:
+        raise SyncError(
+            f"refusing {label} owned by uid {st.st_uid} (expected {uid}): {path}"
+        )
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o002:
+        raise SyncError(
+            f"refusing world-writable {label} (mode {mode:04o}): {path}"
+        )
+
+
+def validate_root_dir(
+    raw: str,
+    label: str,
+    repo_root: Path,
+    *,
+    must_exist: bool,
+) -> Path:
+    if not raw or not raw.strip():
+        raise SyncError(f"{label} must not be empty")
+    expanded = Path(os.path.expanduser(raw))
+    if not expanded.is_absolute():
+        raise SyncError(f"{label} must be an absolute path: {raw}")
+    root = Path(os.path.abspath(expanded))
+    real = Path(os.path.realpath(root))
+    for candidate in (root, real):
+        if candidate == Path("/"):
+            raise SyncError(f"refusing filesystem root as {label}")
+        if candidate in (Path("/tmp"), Path("/var/tmp")):
+            raise SyncError(f"refusing shared temp directory as {label}: {candidate}")
+    if is_within(root, repo_root):
+        raise SyncError(f"refusing {label} inside repository: {root}")
+
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError as exc:
+        if must_exist:
+            raise SyncError(f"{label} does not exist: {root}") from exc
+        # Walk up to nearest existing ancestor and ensure parent chain isn't symlinked inside non-existent tail
+        return root
+    except OSError as exc:
+        raise SyncError(f"{label} unavailable ({root}): {exc}") from exc
+
+    check_safe_dir_stat(root, st, label)
+    return root
+
+
+def validate_repo_root(raw: str | None) -> Path:
+    default_root = Path(__file__).resolve().parent.parent
+    candidate = Path(os.path.expanduser(raw)) if raw else default_root
+    if not candidate.is_absolute():
+        candidate = Path(os.path.abspath(candidate))
+    else:
+        candidate = Path(os.path.abspath(candidate))
+    if candidate.is_symlink():
+        raise SyncError(f"refusing symlinked repo root: {candidate}")
+    try:
+        st = os.lstat(candidate)
+    except OSError as exc:
+        raise SyncError(f"repo root unavailable ({candidate}): {exc}") from exc
+    if not stat.S_ISDIR(st.st_mode):
+        raise SyncError(f"repo root is not a directory: {candidate}")
+    return candidate
+
+
+def resolve_roots(args: argparse.Namespace) -> ResolvedRoots:
+    repo_root = validate_repo_root(args.repo_root)
+
+    raw_home = args.home if args.home is not None else os.environ.get("HOME", "")
+    if not raw_home:
+        raw_home = str(Path.home())
+    home = validate_root_dir(raw_home, "HOME", repo_root, must_exist=True)
+
+    if args.xdg_config_home is not None:
+        raw_cfg = args.xdg_config_home
+    elif args.home is not None:
+        env_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        if env_cfg and is_within(Path(os.path.abspath(os.path.expanduser(env_cfg))), home):
+            raw_cfg = env_cfg
+        else:
+            raw_cfg = str(home / ".config")
+    else:
+        raw_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip() or str(home / ".config")
+
+    if args.xdg_state_home is not None:
+        raw_state = args.xdg_state_home
+    elif args.home is not None:
+        env_state = os.environ.get("XDG_STATE_HOME", "").strip()
+        if env_state and is_within(Path(os.path.abspath(os.path.expanduser(env_state))), home):
+            raw_state = env_state
+        else:
+            raw_state = str(home / ".local" / "state")
+    else:
+        raw_state = os.environ.get("XDG_STATE_HOME", "").strip() or str(
+            home / ".local" / "state"
+        )
+
+    xdg_config_home = validate_root_dir(
+        raw_cfg, "XDG_CONFIG_HOME", repo_root, must_exist=False
+    )
+    xdg_state_home = validate_root_dir(
+        raw_state, "XDG_STATE_HOME", repo_root, must_exist=False
+    )
+    return ResolvedRoots(
+        repo_root=repo_root,
+        home=home,
+        xdg_config_home=xdg_config_home,
+        xdg_state_home=xdg_state_home,
+    )
+
+
+def check_parent_chain(root: Path, rel_parent: Path, label: str) -> None:
+    if root.is_symlink():
+        raise SyncError(f"refusing symlinked {label}: {root}")
+    if os.path.lexists(root):
+        check_safe_dir_stat(root, os.lstat(root), label)
+    current = root
+    for part in rel_parent.parts:
+        if part in ("", "."):
+            continue
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            break
+        except OSError as exc:
+            raise SyncError(f"{label} parent unavailable ({current}): {exc}") from exc
+        check_safe_dir_stat(current, st, f"{label} parent")
+
+
+def check_repo_source(repo_root: Path, rel_source: str) -> tuple[bytes, str]:
+    rel_path = Path(rel_source)
+    current = repo_root
+    if current.is_symlink():
+        raise SyncError(f"refusing symlinked repo root: {current}")
+    for part in rel_path.parts:
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except OSError as exc:
+            raise SyncError(f"source path unavailable ({current}): {exc}") from exc
+        if stat.S_ISLNK(st.st_mode):
+            raise SyncError(f"refusing symlinked source path: {current}")
+    data, _ = read_regular_nofollow(current, f"source {rel_source}")
+    return data, sha256_bytes(data)
+
+
+def check_dest_target(base_root: Path, rel_path: str, label: str) -> Path:
+    rel = Path(rel_path)
+    check_parent_chain(base_root, rel.parent, label)
+    dest = base_root / rel
+    try:
+        st = os.lstat(dest)
+    except FileNotFoundError:
+        return dest
+    except OSError as exc:
+        raise SyncError(f"destination unavailable ({dest}): {exc}") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise SyncError(f"refusing symlinked destination target: {dest}")
+    if not stat.S_ISREG(st.st_mode):
+        raise SyncError(f"destination target is not a regular file: {dest}")
+    return dest
+
+
+def validate_rel_path(raw: object, field: str) -> str:
+    if not isinstance(raw, str) or not raw or raw.startswith("/"):
+        raise SyncError(f"invalid relative path for {field}: {raw!r}")
+    if "\\" in raw or "\x00" in raw:
+        raise SyncError(f"invalid characters in {field}: {raw!r}")
+    parts = Path(raw).parts
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        raise SyncError(f"unsafe path components in {field}: {raw!r}")
+    return Path(*parts).as_posix()
+
+
+def parse_mode(raw: object, default: int = 0o644) -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, int):
+        mode = raw
+    elif isinstance(raw, str) and MODE_RE.fullmatch(raw.strip()):
+        mode = int(raw.strip(), 8)
+    else:
+        raise SyncError(f"invalid file mode in manifest: {raw!r}")
+    if mode < 0 or mode > 0o777:
+        raise SyncError(f"file mode out of range: {mode:04o}")
+    return mode
+
+
+def is_protected_target(
+    target: str,
+    preserve_patterns: Iterable[str] = BUILTIN_PRESERVED_PATTERNS,
+) -> bool:
+    if target.startswith(".config/superfile/theme/"):
+        return target not in ALLOWED_SUPERFILE_THEMES
+    for pat in (*BUILTIN_PRESERVED_PATTERNS, *preserve_patterns):
+        if fnmatch.fnmatch(target, pat):
+            return True
+        if not pat.endswith("*") and fnmatch.fnmatch(target, pat.rstrip("/") + "/*"):
+            return True
+    return False
+
+
+def split_target(target: str) -> tuple[str, str]:
+    if target == ".config" or target.startswith(".config/"):
+        sub = target[len(".config/"):]
+        if not sub:
+            raise SyncError(f"target cannot be bare .config: {target!r}")
+        return "xdg_config", sub
+    return "home", target
+
+
+def resolve_base_path(roots: ResolvedRoots, base: str) -> Path:
+    if base == "xdg_config":
+        return roots.xdg_config_home
+    if base == "home":
+        return roots.home
+    raise SyncError(f"unsupported base root: {base!r}")
+
+
+def load_manifests(
+    repo_root: Path,
+) -> tuple[list[ManifestEntry], list[ManifestEntry], list[str]]:
+    sync_d = repo_root / "sync.d"
+    try:
+        st = os.lstat(sync_d)
+    except OSError as exc:
+        raise SyncError(f"manifest directory unavailable ({sync_d}): {exc}") from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise SyncError(f"sync.d must be a real directory: {sync_d}")
+
+    fragments = sorted(
+        p for p in sync_d.iterdir() if p.name.endswith(".json")
+    )
+    if not fragments:
+        raise SyncError(f"no *.json manifest fragments found in {sync_d}")
+
+    managed: list[ManifestEntry] = []
+    runtime_theme: list[ManifestEntry] = []
+    preserve_patterns: list[str] = list(BUILTIN_PRESERVED_PATTERNS)
+    seen_targets: dict[str, str] = {}
+    parsed_docs: list[tuple[Path, dict]] = []
+
+    for frag in fragments:
+        raw_bytes, _ = read_regular_nofollow(frag, f"manifest fragment {frag.name}")
+        try:
+            doc = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise SyncError(f"invalid JSON in {frag}: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise SyncError(f"manifest fragment must be an object: {frag}")
+        if doc.get("version") != 1:
+            raise SyncError(f"unsupported manifest version in {frag}: {doc.get('version')!r}")
+
+        pres = doc.get("preserve", [])
+        if not isinstance(pres, list):
+            raise SyncError(f"preserve must be a list in {frag}")
+        for pat in pres:
+            if (
+                not isinstance(pat, str)
+                or not pat
+                or pat.startswith("/")
+                or "\\" in pat
+                or "\x00" in pat
+                or not Path(pat).parts
+                or ".." in Path(pat).parts
+            ):
+                raise SyncError(f"invalid preserve pattern in {frag}: {pat!r}")
+            if pat not in preserve_patterns:
+                preserve_patterns.append(pat)
+
+        parsed_docs.append((frag, doc))
+
+    for frag, doc in parsed_docs:
+        for list_key, kind, dest_list in (
+            ("files", "managed", managed),
+            ("runtime_theme_state", "runtime_theme_state", runtime_theme),
+        ):
+            items = doc.get(list_key, [])
+            if not isinstance(items, list):
+                raise SyncError(f"{list_key} must be a list in {frag}")
+            for idx, item in enumerate(items):
+                if not isinstance(item, dict):
+                    raise SyncError(f"malformed {list_key}[{idx}] in {frag}")
+                source = validate_rel_path(item.get("source"), f"{frag.name}:{list_key}[{idx}].source")
+                target = validate_rel_path(item.get("target"), f"{frag.name}:{list_key}[{idx}].target")
+                if is_protected_target(target, preserve_patterns):
+                    raise SyncError(
+                        f"refusing manifest entry targeting protected path {target!r} in {frag.name}"
+                    )
+                if target in seen_targets:
+                    raise SyncError(
+                        f"duplicate target {target!r} in {frag.name} (already declared in {seen_targets[target]})"
+                    )
+                seen_targets[target] = frag.name
+                base, rel = split_target(target)
+                mode = parse_mode(item.get("mode"), 0o644)
+                dest_list.append(
+                    ManifestEntry(
+                        source=source,
+                        target=target,
+                        base=base,
+                        rel=rel,
+                        mode=mode,
+                        kind=kind,
+                        fragment=frag.name,
+                    )
+                )
+
+    return managed, runtime_theme, preserve_patterns
+
+
+def ensure_private_state_dir(roots: ResolvedRoots, *, create_backups: bool) -> Path:
+    state_root = roots.xdg_state_home
+    if state_root.is_symlink():
+        raise SyncError(f"refusing symlinked XDG_STATE_HOME: {state_root}")
+    if not os.path.lexists(state_root):
+        state_root.mkdir(parents=True, mode=0o755)
+        os.chmod(state_root, 0o755)
+        fsync_dir(state_root.parent)
+    check_safe_dir_stat(state_root, os.lstat(state_root), "XDG_STATE_HOME")
+
+    aikya_dir = state_root / "aikya"
+    if aikya_dir.is_symlink():
+        raise SyncError(f"refusing symlinked state directory: {aikya_dir}")
+    if os.path.lexists(aikya_dir):
+        check_safe_dir_stat(aikya_dir, os.lstat(aikya_dir), "aikya state directory")
+    else:
+        aikya_dir.mkdir(mode=0o700)
+        os.chmod(aikya_dir, 0o700)
+        fsync_dir(state_root)
+    if stat.S_IMODE(os.lstat(aikya_dir).st_mode) & 0o077:
+        os.chmod(aikya_dir, 0o700)
+
+    if not create_backups:
+        return aikya_dir
+
+    backups_dir = aikya_dir / "backups"
+    if backups_dir.is_symlink():
+        raise SyncError(f"refusing symlinked backups directory: {backups_dir}")
+    if os.path.lexists(backups_dir):
+        check_safe_dir_stat(backups_dir, os.lstat(backups_dir), "backups directory")
+    else:
+        backups_dir.mkdir(mode=0o700)
+        os.chmod(backups_dir, 0o700)
+        fsync_dir(aikya_dir)
+    if stat.S_IMODE(os.lstat(backups_dir).st_mode) & 0o077:
+        os.chmod(backups_dir, 0o700)
+    return backups_dir
+
+
+@contextmanager
+def single_writer_lock(roots: ResolvedRoots) -> Iterator[None]:
+    aikya_dir = ensure_private_state_dir(roots, create_backups=False)
+    lock_path = aikya_dir / "sync.lock"
+    if lock_path.is_symlink():
+        raise SyncError(f"refusing symlinked lock file: {lock_path}")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise SyncError(f"cannot open lock file {lock_path}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SyncError(f"lock path is not a regular file: {lock_path}")
+        if st.st_uid != os.geteuid():
+            raise SyncError(f"lock file owned by unexpected uid: {lock_path}")
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            os.fchmod(fd, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise SyncError(
+                f"single-writer lock held by another process: {lock_path}"
+            ) from exc
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def ensure_dir_chain(
+    root: Path,
+    rel_dir: Path,
+    base_name: str,
+    created_dirs: list[dict[str, str]],
+) -> None:
+    if root.is_symlink():
+        raise SyncError(f"refusing symlinked root: {root}")
+    if not os.path.lexists(root):
+        root.mkdir(parents=True, mode=0o755)
+        os.chmod(root, 0o755)
+        fsync_dir(root.parent)
+    check_safe_dir_stat(root, os.lstat(root), base_name)
+
+    current = root
+    for part in rel_dir.parts:
+        if part in ("", "."):
+            continue
+        current = current / part
+        if current.is_symlink():
+            raise SyncError(f"refusing symlinked parent directory: {current}")
+        if os.path.lexists(current):
+            check_safe_dir_stat(current, os.lstat(current), "destination parent")
+        else:
+            current.mkdir(mode=0o755)
+            os.chmod(current, 0o755)
+            fsync_dir(current.parent)
+            created_dirs.append(
+                {"base": base_name, "rel": current.relative_to(root).as_posix()}
+            )
+
+
+def atomic_write_bytes(dest: Path, data: bytes, mode: int, expected_sha: str) -> None:
+    if sha256_bytes(data) != expected_sha:
+        raise SyncError(f"data digest mismatch before writing {dest}")
+    if dest.parent.is_symlink() or not dest.parent.is_dir():
+        raise SyncError(f"unsafe destination parent: {dest.parent}")
+    if dest.is_symlink():
+        raise SyncError(f"refusing to replace symlink target: {dest}")
+    fd, tmp_name = tempfile.mkstemp(prefix=".aikya-sync-", dir=str(dest.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        actual_sha, _ = sha256_regular_nofollow(tmp, f"staged {dest.name}")
+        if actual_sha != expected_sha:
+            raise SyncError(f"staged bytes mismatch before replace: {dest}")
+        os.chmod(tmp, mode)
+        os.replace(tmp, dest)
+        fsync_dir(dest.parent)
+    finally:
+        if os.path.lexists(tmp):
+            tmp.unlink(missing_ok=True)
+
+
+def _expand_preserve_pattern(roots: ResolvedRoots, pat: str) -> list[Path]:
+    if pat in ("Notes", "Notes/*"):
+        return []
+    if pat.startswith(".config/"):
+        base_root = roots.xdg_config_home
+        rel_pat = pat[len(".config/") :]
+    elif pat == ".local/state":
+        base_root = roots.xdg_state_home
+        rel_pat = ""
+    elif pat.startswith(".local/state/"):
+        base_root = roots.xdg_state_home
+        rel_pat = pat[len(".local/state/") :]
+    else:
+        base_root = roots.home
+        rel_pat = pat
+
+    if not os.path.lexists(base_root):
+        return []
+    if not rel_pat:
+        return [base_root]
+
+    parts = Path(rel_pat).parts
+    if len(parts) >= 2 and parts[-1] == "*":
+        parts = parts[:-1]
+
+    nodes: list[Path] = [base_root]
+    for part in parts:
+        next_nodes: list[Path] = []
+        has_glob = any(ch in part for ch in "*?[")
+        for node in nodes:
+            if not os.path.lexists(node) or node.is_symlink() or not node.is_dir():
+                continue
+            if has_glob:
+                try:
+                    for child in sorted(node.iterdir()):
+                        if fnmatch.fnmatch(child.name, part):
+                            next_nodes.append(child)
+                except OSError:
+                    continue
+            else:
+                cand = node / part
+                if os.path.lexists(cand):
+                    next_nodes.append(cand)
+        nodes = next_nodes
+        if not nodes:
+            break
+    return nodes
+
+
+def discover_existing_preserved(
+    roots: ResolvedRoots,
+    preserve_patterns: Iterable[str] = BUILTIN_PRESERVED_PATTERNS,
+) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for pat in (*BUILTIN_PRESERVED_PATTERNS, *preserve_patterns):
+        for path in _expand_preserve_pattern(roots, pat):
+            p_str = str(path)
+            if p_str not in seen:
+                seen.add(p_str)
+                found.append(p_str)
+    return found
+
+
+def build_plan(
+    roots: ResolvedRoots,
+    managed: list[ManifestEntry],
+    runtime_theme: list[ManifestEntry],
+    preserve_patterns: Iterable[str] = BUILTIN_PRESERVED_PATTERNS,
+) -> tuple[list[dict], dict[str, dict]]:
+    plan: list[dict] = []
+    sources: dict[str, dict] = {}
+    patterns = tuple(preserve_patterns)
+
+    for entry in managed + runtime_theme:
+        if is_protected_target(entry.target, patterns):
+            raise SyncError(
+                f"refusing plan entry targeting protected path {entry.target!r}"
+            )
+        data, src_sha = check_repo_source(roots.repo_root, entry.source)
+        sources[entry.target] = {"data": data, "sha256": src_sha}
+        base_path = resolve_base_path(roots, entry.base)
+        dest = check_dest_target(base_path, entry.rel, entry.base)
+
+        exists = os.path.lexists(dest)
+        if entry.kind == "runtime_theme_state":
+            if exists:
+                # Verify readable regular non-symlink, never compare content for drift
+                read_regular_nofollow(dest, f"runtime_theme_state {entry.target}")
+                action = "runtime_theme_state"
+                pre_sha = None
+                pre_mode = None
+            else:
+                action = "seed"
+                pre_sha = None
+                pre_mode = None
+        else:
+            if not exists:
+                action = "create"
+                pre_sha = None
+                pre_mode = None
+            else:
+                pre_sha, pre_mode = sha256_regular_nofollow(dest, entry.target)
+                if pre_sha == src_sha and pre_mode == entry.mode:
+                    action = "unchanged"
+                else:
+                    action = "update"
+
+        plan.append(
+            {
+                "entry": entry,
+                "dest": dest,
+                "action": action,
+                "pre_sha": pre_sha,
+                "pre_mode": pre_mode,
+            }
+        )
+    return plan, sources
+
+
+def notes_plan(roots: ResolvedRoots) -> tuple[str, Path]:
+    notes_env = os.environ.get("NOTES_DIR", "").strip()
+    if notes_env:
+        return "preserve_env", Path(os.path.expanduser(notes_env))
+    notes_dir = roots.home / "Notes"
+    if os.path.lexists(notes_dir):
+        return "preserve_existing", notes_dir
+    return "create_dir", notes_dir
+
+
+def do_dry_run(roots: ResolvedRoots) -> int:
+    managed, runtime_theme, preserve_patterns = load_manifests(roots.repo_root)
+    plan, _ = build_plan(roots, managed, runtime_theme, preserve_patterns)
+    n_action, n_path = notes_plan(roots)
+    preserved = discover_existing_preserved(roots, preserve_patterns)
+
+    counts = {
+        "create": 0,
+        "update": 0,
+        "unchanged": 0,
+        "seed": 0,
+        "runtime_theme_state": 0,
+    }
+    print(
+        f"PLAN sync --dry-run home={roots.home} xdg_config={roots.xdg_config_home} xdg_state={roots.xdg_state_home}"
+    )
+    for item in plan:
+        entry: ManifestEntry = item["entry"]
+        action: str = item["action"]
+        counts[action] += 1
+        if action == "create":
+            print(f"  create               {item['dest']} (from {entry.source}, mode {entry.mode:04o})")
+        elif action == "update":
+            print(f"  update               {item['dest']} (from {entry.source}, mode {entry.mode:04o})")
+        elif action == "seed":
+            print(f"  seed                 {item['dest']} (from {entry.source}, mode {entry.mode:04o})")
+        elif action == "runtime_theme_state":
+            print(f"  runtime_theme_state  {item['dest']} (present; drift ignored)")
+        else:
+            print(f"  unchanged            {item['dest']}")
+
+    if n_action == "create_dir":
+        print(f"  create_dir           {n_path}")
+    else:
+        print(f"  preserve             {n_path} (notes)")
+    for p in preserved:
+        print(f"  preserve             {p}")
+
+    drift = counts["create"] + counts["update"]
+    print(
+        "Summary: "
+        f"{counts['create']} create, {counts['update']} update, "
+        f"{counts['unchanged']} unchanged, {counts['seed']} seed, "
+        f"{drift} drift (dry-run: no changes made)"
+    )
+    return 0
+
+
+def allocate_backup_dir(backups_dir: Path) -> tuple[str, Path]:
+    for _ in range(20):
+        backup_id = (
+            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            + "-"
+            + uuid.uuid4().hex[:8]
+        )
+        backup_dir = backups_dir / backup_id
+        try:
+            backup_dir.mkdir(mode=0o700)
+            os.chmod(backup_dir, 0o700)
+            return backup_id, backup_dir
+        except FileExistsError:
+            continue
+    raise SyncError("unable to allocate unique backup ID")
+
+
+def cleanup_created_dirs(roots: ResolvedRoots, created_dirs: list[dict[str, str]]) -> None:
+    for rec in reversed(created_dirs):
+        base_path = resolve_base_path(roots, rec["base"])
+        path = base_path / rec["rel"]
+        if path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            path.rmdir()
+            fsync_dir(path.parent)
+        except OSError:
+            pass
+
+
+def recover_partial_apply(
+    roots: ResolvedRoots,
+    backup_dir: Path,
+    written: list[dict],
+    created_dirs: list[dict[str, str]],
+) -> None:
+    for rec in reversed(written):
+        dest = resolve_base_path(roots, rec["base"]) / rec["rel"]
+        try:
+            if rec["preimage"]["state"] == "file":
+                bfile = backup_dir / rec["preimage"]["backup"]
+                data, _ = read_regular_nofollow(bfile, f"backup {rec['target']}")
+                atomic_write_bytes(
+                    dest,
+                    data,
+                    int(rec["preimage"]["mode"], 8),
+                    rec["preimage"]["sha256"],
+                )
+            else:
+                if os.path.lexists(dest) and not dest.is_symlink():
+                    dest.unlink()
+                    fsync_dir(dest.parent)
+        except Exception:
+            pass
+    cleanup_created_dirs(roots, created_dirs)
+
+
+def do_apply(roots: ResolvedRoots) -> int:
+    managed, runtime_theme, preserve_patterns = load_manifests(roots.repo_root)
+    with single_writer_lock(roots):
+        plan, sources = build_plan(roots, managed, runtime_theme, preserve_patterns)
+        n_action, n_path = notes_plan(roots)
+        backups_dir = ensure_private_state_dir(roots, create_backups=True)
+        backup_id, backup_dir = allocate_backup_dir(backups_dir)
+
+        changes = [
+            item
+            for item in plan
+            if item["action"] in ("create", "update", "seed")
+        ]
+
+        written_records: list[dict] = []
+        created_dirs: list[dict[str, str]] = []
+        preimages_dir = backup_dir / "preimages"
+
+        try:
+            manifest_files: list[dict] = []
+            if any(item["action"] == "update" for item in changes):
+                preimages_dir.mkdir(mode=0o700)
+                os.chmod(preimages_dir, 0o700)
+
+            for idx, item in enumerate(changes):
+                entry: ManifestEntry = item["entry"]
+                dest: Path = item["dest"]
+                action: str = item["action"]
+                src_info = sources[entry.target]
+                if action == "update":
+                    pre_bytes, pre_st = read_regular_nofollow(dest, entry.target)
+                    pre_sha = sha256_bytes(pre_bytes)
+                    pre_mode = stat.S_IMODE(pre_st.st_mode)
+                    safe_name = f"{idx:04d}_{Path(entry.rel).name}"
+                    b_rel = f"preimages/{safe_name}"
+                    atomic_write_bytes(
+                        backup_dir / b_rel, pre_bytes, 0o600, pre_sha
+                    )
+                    preimage = {
+                        "state": "file",
+                        "sha256": pre_sha,
+                        "mode": f"{pre_mode:04o}",
+                        "backup": b_rel,
+                    }
+                else:
+                    preimage = {"state": "absent"}
+
+                manifest_files.append(
+                    {
+                        "target": entry.target,
+                        "base": entry.base,
+                        "rel": entry.rel,
+                        "kind": entry.kind,
+                        "action": action,
+                        "preimage": preimage,
+                        "installed": {
+                            "sha256": src_info["sha256"],
+                            "mode": f"{entry.mode:04o}",
+                        },
+                    }
+                )
+
+            manifest = {
+                "version": 1,
+                "backup_id": backup_id,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "home": str(roots.home),
+                "xdg_config_home": str(roots.xdg_config_home),
+                "xdg_state_home": str(roots.xdg_state_home),
+                "created_dirs": [],
+                "files": manifest_files,
+            }
+            payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            atomic_write_bytes(
+                backup_dir / "manifest.json", payload, 0o600, sha256_bytes(payload)
+            )
+            fsync_dir(backup_dir)
+
+            for item, rec in zip(changes, manifest_files):
+                entry = item["entry"]
+                dest = item["dest"]
+                base_path = resolve_base_path(roots, entry.base)
+                ensure_dir_chain(
+                    base_path, Path(entry.rel).parent, entry.base, created_dirs
+                )
+                # Re-verify target wasn't swapped to a symlink before write
+                check_dest_target(base_path, entry.rel, entry.base)
+                src_info = sources[entry.target]
+                atomic_write_bytes(
+                    dest, src_info["data"], entry.mode, src_info["sha256"]
+                )
+                actual_sha, actual_mode = sha256_regular_nofollow(dest, entry.target)
+                if actual_sha != src_info["sha256"] or actual_mode != entry.mode:
+                    raise SyncError(f"post-write verification failed for {dest}")
+                written_records.append(rec)
+
+            if n_action == "create_dir":
+                if not os.path.lexists(n_path):
+                    n_path.mkdir(mode=0o755)
+                    os.chmod(n_path, 0o755)
+                    fsync_dir(roots.home)
+                    created_dirs.append({"base": "home", "rel": "Notes"})
+
+            if created_dirs:
+                manifest["created_dirs"] = created_dirs
+                payload = (
+                    json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+                ).encode("utf-8")
+                atomic_write_bytes(
+                    backup_dir / "manifest.json",
+                    payload,
+                    0o600,
+                    sha256_bytes(payload),
+                )
+                fsync_dir(backup_dir)
+
+            unchanged_count = sum(1 for i in plan if i["action"] == "unchanged")
+            seeded_count = sum(1 for i in changes if i["action"] == "seed")
+            created_count = sum(1 for i in changes if i["action"] == "create")
+            updated_count = sum(1 for i in changes if i["action"] == "update")
+            print(f"APPLIED backup_id={backup_id}")
+            print(
+                f"Summary: {created_count} created, {updated_count} updated, "
+                f"{seeded_count} seeded, {unchanged_count} unchanged"
+            )
+            return 0
+        except Exception as exc:
+            recover_partial_apply(roots, backup_dir, written_records, created_dirs)
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            if isinstance(exc, SyncError):
+                raise
+            raise SyncError(f"apply failed: {exc}") from exc
+
+
+def load_backup_manifest(
+    roots: ResolvedRoots,
+    backup_id: str,
+    *,
+    preserve_patterns: Iterable[str] = BUILTIN_PRESERVED_PATTERNS,
+) -> tuple[Path, dict]:
+    if not BACKUP_ID_RE.fullmatch(backup_id):
+        raise SyncError(f"invalid backup ID: {backup_id!r}")
+
+    state_root = roots.xdg_state_home
+    if not os.path.lexists(state_root) or state_root.is_symlink():
+        raise SyncError(f"state directory missing or symlinked: {state_root}")
+    check_safe_dir_stat(state_root, os.lstat(state_root), "XDG_STATE_HOME")
+
+    aikya_dir = state_root / "aikya"
+    backups_dir = aikya_dir / "backups"
+    for label, d in (("aikya state dir", aikya_dir), ("backups dir", backups_dir)):
+        if not os.path.lexists(d) or d.is_symlink():
+            raise SyncError(f"{label} missing or symlinked: {d}")
+        st = os.lstat(d)
+        check_safe_dir_stat(d, st, label)
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            raise SyncError(f"{label} is not private (mode {stat.S_IMODE(st.st_mode):04o}): {d}")
+
+    backup_dir = backups_dir / backup_id
+    if not os.path.lexists(backup_dir) or backup_dir.is_symlink():
+        raise SyncError(f"backup not found or symlinked: {backup_dir}")
+    st = os.lstat(backup_dir)
+    check_safe_dir_stat(backup_dir, st, "backup directory")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        raise SyncError(f"backup directory is not private: {backup_dir}")
+
+    manifest_path = backup_dir / "manifest.json"
+    raw_bytes, mst = read_regular_nofollow(manifest_path, "backup manifest")
+    if stat.S_IMODE(mst.st_mode) & 0o077:
+        raise SyncError(f"backup manifest is not private: {manifest_path}")
+    try:
+        manifest = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise SyncError(f"corrupt backup manifest JSON: {exc}") from exc
+
+    if not isinstance(manifest, dict) or manifest.get("version") != 1:
+        raise SyncError("unsupported or malformed backup manifest")
+    if manifest.get("backup_id") != backup_id:
+        raise SyncError("backup_id mismatch in manifest")
+    if (
+        manifest.get("home") != str(roots.home)
+        or manifest.get("xdg_config_home") != str(roots.xdg_config_home)
+        or manifest.get("xdg_state_home") != str(roots.xdg_state_home)
+    ):
+        raise SyncError("backup manifest roots do not match current HOME/XDG roots")
+
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise SyncError("manifest files must be a list")
+
+    expected_preimages: set[str] = set()
+    for idx, rec in enumerate(files):
+        if not isinstance(rec, dict):
+            raise SyncError(f"malformed manifest files[{idx}]")
+        base = rec.get("base")
+        rel = validate_rel_path(rec.get("rel"), f"files[{idx}].rel")
+        target = validate_rel_path(rec.get("target"), f"files[{idx}].target")
+        if is_protected_target(target, preserve_patterns):
+            raise SyncError(f"manifest references protected path: {target}")
+        resolve_base_path(roots, base)
+        pre = rec.get("preimage")
+        inst = rec.get("installed")
+        if not isinstance(pre, dict) or not isinstance(inst, dict):
+            raise SyncError(f"malformed preimage/installed in files[{idx}]")
+        parse_mode(inst.get("mode"))
+        if not isinstance(inst.get("sha256"), str) or len(inst["sha256"]) != 64:
+            raise SyncError(f"invalid installed sha256 in files[{idx}]")
+        state = pre.get("state")
+        if state == "file":
+            b_rel = validate_rel_path(pre.get("backup"), f"files[{idx}].preimage.backup")
+            if not b_rel.startswith("preimages/"):
+                raise SyncError(f"unexpected backup path {b_rel!r}")
+            parse_mode(pre.get("mode"))
+            b_path = backup_dir / b_rel
+            b_sha, b_mode = sha256_regular_nofollow(b_path, f"preimage {target}")
+            if b_mode & 0o077:
+                raise SyncError(f"preimage backup file is not private: {b_path}")
+            if b_sha != pre.get("sha256"):
+                raise SyncError(f"preimage backup sha256 mismatch for {target}")
+            expected_preimages.add(Path(b_rel).name)
+        elif state == "absent":
+            if pre.get("backup") is not None:
+                raise SyncError(f"absent preimage must not have backup for {target}")
+        else:
+            raise SyncError(f"unsupported preimage state {state!r}")
+
+    for child in backup_dir.iterdir():
+        if child.name == "manifest.json":
+            continue
+        if child.name == "preimages" and expected_preimages:
+            if child.is_symlink() or not child.is_dir():
+                raise SyncError(f"unsafe preimages directory: {child}")
+            for pchild in child.iterdir():
+                if pchild.name not in expected_preimages:
+                    raise SyncError(f"unexpected file in preimages: {pchild}")
+            continue
+        raise SyncError(f"unexpected entry in backup directory: {child}")
+
+    return backup_dir, manifest
+
+
+def verify_rollback_targets(
+    roots: ResolvedRoots, manifest: dict, *, force: bool
+) -> None:
+    for rec in manifest["files"]:
+        base_path = resolve_base_path(roots, rec["base"])
+        dest = check_dest_target(base_path, rec["rel"], rec["base"])
+        if rec.get("kind") == "runtime_theme_state":
+            continue
+        if not os.path.lexists(dest):
+            if force:
+                continue
+            raise SyncError(
+                f"post-install fingerprint mismatch for {dest}: file missing (use --force to override)"
+            )
+        cur_sha, cur_mode = sha256_regular_nofollow(dest, rec["target"])
+        exp_sha = rec["installed"]["sha256"]
+        exp_mode = parse_mode(rec["installed"]["mode"])
+        if (cur_sha != exp_sha or cur_mode != exp_mode) and not force:
+            raise SyncError(
+                f"post-install fingerprint mismatch for {dest}: modified since install (refusing rollback without --force)"
+            )
+
+
+def do_rollback(
+    roots: ResolvedRoots, backup_id: str, *, apply: bool, force: bool
+) -> int:
+    if (roots.repo_root / "sync.d").is_dir():
+        _, _, preserve_patterns = load_manifests(roots.repo_root)
+    else:
+        preserve_patterns = BUILTIN_PRESERVED_PATTERNS
+    backup_dir, manifest = load_backup_manifest(
+        roots, backup_id, preserve_patterns=preserve_patterns
+    )
+    verify_rollback_targets(roots, manifest, force=force)
+
+    if not apply:
+        print(f"PLAN rollback --dry-run home={roots.home} backup_id={backup_id}")
+        for rec in reversed(manifest["files"]):
+            dest = resolve_base_path(roots, rec["base"]) / rec["rel"]
+            if rec["preimage"]["state"] == "file":
+                print(
+                    f"  restore  {dest} (sha256 {rec['preimage']['sha256'][:12]}..., mode {rec['preimage']['mode']})"
+                )
+            else:
+                print(f"  remove   {dest}")
+        for d in reversed(manifest.get("created_dirs", [])):
+            dpath = resolve_base_path(roots, d["base"]) / d["rel"]
+            print(f"  rmdir    {dpath} (if empty)")
+        print("DRY-RUN rollback: no files changed")
+        return 0
+
+    with single_writer_lock(roots):
+        backup_dir, manifest = load_backup_manifest(
+            roots, backup_id, preserve_patterns=preserve_patterns
+        )
+        verify_rollback_targets(roots, manifest, force=force)
+        for rec in reversed(manifest["files"]):
+            base_path = resolve_base_path(roots, rec["base"])
+            dest = check_dest_target(base_path, rec["rel"], rec["base"])
+            pre = rec["preimage"]
+            if pre["state"] == "file":
+                b_path = backup_dir / pre["backup"]
+                data, _ = read_regular_nofollow(b_path, f"preimage {rec['target']}")
+                atomic_write_bytes(
+                    dest, data, parse_mode(pre["mode"]), pre["sha256"]
+                )
+            else:
+                if os.path.lexists(dest):
+                    if dest.is_symlink():
+                        raise SyncError(f"refusing to unlink symlink: {dest}")
+                    dest.unlink()
+                    fsync_dir(dest.parent)
+        cleanup_created_dirs(roots, manifest.get("created_dirs", []))
+        print(f"ROLLED_BACK backup_id={backup_id}")
+        return 0
+
+
+def do_list_backups(roots: ResolvedRoots) -> int:
+    backups_dir = roots.xdg_state_home / "aikya" / "backups"
+    if not os.path.lexists(backups_dir):
+        return 0
+    if backups_dir.is_symlink() or not backups_dir.is_dir():
+        raise SyncError(f"backups directory is invalid: {backups_dir}")
+    entries = sorted(p for p in backups_dir.iterdir() if p.is_dir() and not p.is_symlink())
+    for bdir in entries:
+        mpath = bdir / "manifest.json"
+        if not mpath.is_file() or mpath.is_symlink():
+            continue
+        try:
+            doc = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        created = doc.get("created_at", "?")
+        count = len(doc.get("files", []))
+        print(f"{bdir.name}\t{created}\tfiles={count}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="bin/sync",
+        description="Backup-safe regular-file config synchronization for AIKYA.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview planned actions without modifying any files (default).",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Execute install or rollback under single-writer lock.",
+    )
+    parser.add_argument(
+        "--rollback",
+        metavar="BACKUP_ID",
+        help="Roll back a prior --apply backup receipt.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="With --rollback, bypass post-install sha256 fingerprint guard.",
+    )
+    parser.add_argument(
+        "--list-backups",
+        action="store_true",
+        help="List recorded backup IDs under XDG_STATE_HOME/aikya/backups.",
+    )
+    parser.add_argument(
+        "--repo-root",
+        default=None,
+        help="Override AIKYA repository root.",
+    )
+    parser.add_argument(
+        "--home",
+        default=None,
+        help="Override HOME directory.",
+    )
+    parser.add_argument(
+        "--xdg-config-home",
+        default=None,
+        help="Override XDG_CONFIG_HOME directory.",
+    )
+    parser.add_argument(
+        "--xdg-state-home",
+        default=None,
+        help="Override XDG_STATE_HOME directory.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.apply and args.dry_run:
+            raise SyncUsageError("--apply and --dry-run are mutually exclusive")
+        if args.list_backups and (args.apply or args.rollback or args.force):
+            raise SyncUsageError(
+                "--list-backups cannot be combined with --apply, --rollback, or --force"
+            )
+        if args.force and not args.rollback:
+            raise SyncUsageError("--force requires --rollback <backup_id>")
+
+        roots = resolve_roots(args)
+        if args.list_backups:
+            return do_list_backups(roots)
+        if args.rollback is not None:
+            return do_rollback(
+                roots, args.rollback, apply=args.apply, force=args.force
+            )
+        if args.apply:
+            return do_apply(roots)
+        return do_dry_run(roots)
+    except SyncUsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except SyncError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

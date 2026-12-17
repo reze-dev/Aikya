@@ -1,0 +1,61 @@
+[metadata]
+name = "ssh-hosts"
+description = "Concrete SSH hosts from ~/.ssh/config (rejects -/+/globs; never reads private keys)"
+
+[source]
+command = '''sh -c '
+cfg="$HOME/.ssh/config"
+[ -r "$cfg" ] || exit 0
+awk "
+  function emit(s, n, a, i) {
+    n = split(s, a, /[ \t]+/)
+    for (i = 1; i <= n; i++) {
+      if (a[i] == \"\") continue
+      if (a[i] ~ /[*?!]/) continue
+      if (a[i] ~ /^[-+]/) continue
+      if (a[i] !~ /^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$/) continue
+      print a[i]
+    }
+  }
+  {
+    line = \$0
+    sub(/#.*/, \"\", line)
+    gsub(/^[ \t]+|[ \t]+$/, \"\", line)
+    if (line == \"\") next
+    low = tolower(line)
+    if (low ~ /^host[ \t]*=/) {
+      sub(/^[^=]*=/, \"\", line)
+      emit(line)
+    } else if (low ~ /^host[ \t]/) {
+      sub(/^[Hh][Oo][Ss][Tt][ \t]+/, \"\", line)
+      emit(line)
+    }
+  }
+" "$cfg" 2>/dev/null | sort -u
+' '''
+no_sort = true
+
+[preview]
+command = '''sh -c '
+host="$1"
+case "$host" in
+  ""|-*|+*|*[*?!]*|*[[:space:]]*) printf "Refused unsafe SSH target.\n"; exit 0 ;;
+esac
+printf "SSH Target: %s\nPolicy:     Plain remote SSH (no local Fish/Neovim/config injection)\n---\n" "$host"
+if command -v ssh >/dev/null 2>&1; then
+  ssh -G -- "$host" 2>/dev/null | grep -E "^(hostname|user|port|proxyjump|forwardagent|identitiesonly) " || true
+elif [ -r "$HOME/.ssh/config" ]; then
+  printf "ssh client unavailable; ~/.ssh/config entry found for %s\n" "$host"
+fi
+' _ '{}' '''
+
+[keybindings]
+ctrl-s = "actions:connect"
+
+[actions.connect]
+description = "Open plain isolated SSH session via tmux/ssh-window"
+command = "host='{}'; case \"$host\" in \"\"|-*|+*|*[*?!]*|*[[:space:]]*) printf 'ssh-hosts: refused unsafe SSH target\\n' >&2; exit 1 ;; esac; helper=\"${TMUX_CONF:-$HOME/.config/tmux}/ssh-window\"; if [ -x \"$helper\" ]; then exec \"$helper\" \"$host\"; elif command -v ssh >/dev/null 2>&1; then exec ssh -- \"$host\"; fi"
+mode = "execute"
+
+[ui]
+preview_panel = { header = "SSH Host (plain remote session): {}" }

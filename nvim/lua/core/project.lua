@@ -1,8 +1,9 @@
 local M = {}
 
 local markers = {
-  "Cargo.toml", "go.mod", "go.work", "pyproject.toml", "uv.lock", "build.zig",
-  "CMakeLists.txt", "Makefile", "makefile", "GNUmakefile", "build.ninja",
+  "Cargo.toml", "go.mod", "go.work", "pyproject.toml", "uv.lock", "requirements.txt",
+  "build.zig", "build.zig.zon", "CMakeLists.txt", "meson.build",
+  "Makefile", "makefile", "GNUmakefile", "build.ninja",
 }
 
 function M.marker_names()
@@ -10,7 +11,8 @@ function M.marker_names()
 end
 local preferred = {
   rust = "Cargo.toml", go = "go.mod", gomod = "go.mod", gowork = "go.work",
-  zig = "build.zig", c = "CMakeLists.txt", cpp = "CMakeLists.txt", cmake = "CMakeLists.txt",
+  python = "pyproject.toml", zig = "build.zig",
+  c = "CMakeLists.txt", cpp = "CMakeLists.txt", cmake = "CMakeLists.txt",
 }
 
 local ignored_exts = {

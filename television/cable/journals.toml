@@ -1,0 +1,83 @@
+[metadata]
+name = "journals"
+description = "Read-only systemd journal inspection (journalctl + optional lazyjournal)"
+
+[source]
+command = [
+  { name = "Boot Errors", run = '''sh -c '
+if ! command -v journalctl >/dev/null 2>&1; then
+  printf "info\t-\tjournalctl not installed\n"
+  exit 0
+fi
+journalctl --boot --priority=err --no-pager -n 200 --output=short-iso --reverse 2>/dev/null | while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf "line\tboot-err\t%s\n" "$line"
+done || true
+' ''' },
+  { name = "User Journal", run = '''sh -c '
+if ! command -v journalctl >/dev/null 2>&1; then
+  printf "info\t-\tjournalctl not installed\n"
+  exit 0
+fi
+journalctl --user --no-pager -n 200 --output=short-iso --reverse 2>/dev/null | while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf "line\tuser\t%s\n" "$line"
+done || true
+' ''' },
+  { name = "Kernel (dmesg)", run = '''sh -c '
+if ! command -v journalctl >/dev/null 2>&1; then
+  printf "info\t-\tjournalctl not installed\n"
+  exit 0
+fi
+journalctl --dmesg --no-pager -n 200 --output=short-iso --reverse 2>/dev/null | while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf "line\tkernel\t%s\n" "$line"
+done || true
+' ''' },
+  { name = "By Unit", run = '''sh -c '
+if ! command -v journalctl >/dev/null 2>&1; then
+  printf "info\t-\tjournalctl not installed\n"
+  exit 0
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl list-units --type=service --all --no-legend --no-pager --plain 2>/dev/null | awk "{print \"unit\tsystem\t\" \$1}" || true
+  systemctl --user list-units --type=service --all --no-legend --no-pager --plain 2>/dev/null | awk "{print \"unit\tuser\t\" \$1}" || true
+fi
+' ''' },
+]
+no_sort = true
+display = "[{split:\t:1}]  {split:\t:2}"
+output = "{split:\t:2}"
+
+[preview]
+command = '''sh -c '
+kind="$1"; scope="$2"; val="$3"
+if [ "$kind" = "info" ] || ! command -v journalctl >/dev/null 2>&1; then
+  printf "journalctl unavailable.\n"
+  exit 0
+fi
+if [ "$kind" = "unit" ]; then
+  printf "Journal Unit: %s (%s)  [read-only]\n---\n" "$val" "$scope"
+  if [ "$scope" = "user" ]; then
+    journalctl --user --no-pager -n 60 -u "$val" --output=short-iso 2>&1 || true
+  else
+    journalctl --no-pager -n 60 -u "$val" --output=short-iso 2>&1 || true
+  fi
+else
+  printf "Journal Entry (%s)  [read-only]\n---\n%s\n" "$scope" "$val"
+  if command -v lazyjournal >/dev/null 2>&1; then
+    printf "\nTip: press Ctrl-J to open interactive lazyjournal TUI.\n"
+  fi
+fi
+' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '''
+
+[keybindings]
+ctrl-j = "actions:lazyjournal"
+
+[actions.lazyjournal]
+description = "Open interactive lazyjournal TUI (read-only)"
+command = "if command -v lazyjournal >/dev/null 2>&1; then exec lazyjournal; else printf 'lazyjournal not installed\\n' >&2; fi"
+mode = "execute"
+
+[ui]
+preview_panel = { header = "Journals (read-only)" }

@@ -2,16 +2,18 @@
 # editor · the single designated editor entry point for the workstation.
 #
 # A managed Neovim lives in a dedicated tmux window and listens on a UNIQUE
-# Unix socket inside a mode-0700 runtime directory. Session-local metadata
-# records the tmux server, session, window, pane, socket and pid. Reuse happens
-# only after verifying all of that, including asking the socket itself to
-# confirm its pid. Files are forwarded as absolute argv data; there is no
-# $EDITOR, no Ex command, no eval and no shell interpolation of filenames.
+# Unix socket inside a compact mode-0700 runtime directory:
+#   $root/ed/<key8>/nvim-managed-<id8>.sock
+# Session-local metadata records the tmux server, session, window, pane,
+# socket and pid. Reuse happens only after verifying all 6 points, including
+# asking the socket itself to confirm its pid via probe-pid. Files are
+# forwarded as absolute argv data via MessagePack RPC; there is no $EDITOR,
+# no Ex command, no eval and no shell interpolation of filenames.
 #
 # Creation and file-opening are deliberately separate:
 #   * --create          may start a managed editor window (project/sessionizer,
 #                       explicit prefix binding).
-#   * plain file open    forwards to a verified managed editor; when none is
+#   * plain file open   forwards to a verified managed editor; when none is
 #                       live it runs a local Neovim and NEVER creates a window.
 #
 # Target context is never inferred from the "active" pane. Use --pane or
@@ -126,7 +128,8 @@ cwd="$(realpath -e -- "$cwd" 2>/dev/null || printf '%s\n' "$cwd")"
 
 root="$(integration_runtime_root)" || die "cannot create private runtime directory"
 session_key="$(integration_hash "$server_pid|$server_socket|$session_id")"
-session_dir="$root/editor/$session_key"
+key8="${session_key:0:8}"
+session_dir="$root/ed/$key8"
 if [[ ! -d "$session_dir" ]]; then
   mkdir -p -m 700 -- "$session_dir" || die "cannot create editor runtime dir"
 fi
@@ -143,8 +146,8 @@ fi
 
 meta_field() { integration_meta_get "$meta" "$1" 2>/dev/null || true; }
 
-# Live check: metadata, process, pane and socket must all agree that an nvim
-# started for THIS session is still serving. Sets m_* globals for callers.
+# Live 6-point check: metadata, process, pane and socket must all agree that an
+# nvim started for THIS session is still serving. Sets m_* globals for callers.
 metadata_valid() {
   m_sock="$(meta_field socket)"
   m_pid="$(meta_field pid)"
@@ -160,9 +163,16 @@ metadata_valid() {
   # Metadata must describe the same server and session we were asked about.
   [[ "$m_server_socket" == "$server_socket" && "$m_server_pid" == "$server_pid" ]] || return 1
   [[ "$m_session_id" == "$session_id" ]] || return 1
-  # Socket must be ours, inside this session dir, and named like one of ours.
-  [[ "$m_sock" == "$session_dir"/nvim-*.sock ]] || return 1
-  [[ -S "$m_sock" && -O "$m_sock" ]] || return 1
+  # Socket must be ours, inside this session dir (accepting compact nvim-managed-*
+  # as well as nvim-* fallback / transitional legacy runtime paths).
+  local valid_sock=0
+  if [[ "$m_sock" == "$session_dir"/nvim-managed-*.sock || "$m_sock" == "$session_dir"/nvim-*.sock ]]; then
+    valid_sock=1
+  elif [[ -n "${XDG_RUNTIME_DIR:-}" && "$m_sock" == "$XDG_RUNTIME_DIR"/integration/editor/*/nvim-*.sock ]]; then
+    valid_sock=1
+  fi
+  ((valid_sock)) || return 1
+  [[ -S "$m_sock" && -O "$m_sock" && ! -L "$m_sock" ]] || return 1
   # The process is alive and is the nvim launched with that socket.
   integration_pid_has_cmdline "$m_pid" "nvim" "--listen" "$m_sock" || return 1
   # The pane/window still exist in the expected session.

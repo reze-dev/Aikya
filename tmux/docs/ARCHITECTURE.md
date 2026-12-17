@@ -75,12 +75,15 @@ Symlinks are resolved, so a symlinked project maps to one canonical session.
 ### 6. Theme: semantic palette, two complete variants
 tmux has no config-time variables, so `dark.conf`/`light.conf` are complete
 and generated from the documented `palette.conf` table. `scripts/theme-gen`
-emits `$XDG_CACHE_HOME/tmux/palette.env` for app adapters. Switching uses
-`theme-switch` (sources a file into the live server; no restart, no session
-loss).
+emits `$XDG_CACHE_HOME/aikya/theme/` (`palette.fish`, `fzf.{sh,fish}`,
+`starship.toml`, `delta.gitconfig`, `glow-style.json`, and downstream themes).
+Switching uses `theme-switch dark|light` (atomically updates
+`themes/active.theme` and reloads the live server; no restart, no session loss).
 
 ### 7. Safety posture
-- `allow-passthrough` **off** (raw escape passthrough is opt-in).
+- `allow-passthrough` is enabled on `tmux >= 3.3` via version guard in
+  `conf/options.conf` for Kitty graphics (`dashboard_image.lua`); RHEL 9
+  `tmux 3.2a` skips it cleanly.
 - `set-clipboard on` + OSC52 `Ms` override for trusted outer terminal.
 - Workspace layouts never auto-run build/test/deploy/ssh commands.
 - Continuum restore is **off**; restoration is explicit (`prefix` + resurrect

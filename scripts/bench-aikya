@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+# bench-aikya · repeatable, strictly isolated hyperfine benchmark suite for AIKYA.
+#
+# Runs all 6 required workloads under ephemeral HOME / XDG_* / TMUX_TMPDIR /
+# private `tmux -L` sockets so live user sessions and files are never touched.
+# Compares post-integration latencies against Phase 0 baselines and verifies
+# zero periodic statusline subprocess polling.
+set -euo pipefail
+
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+JSON_OUT=""
+QUICK=0
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/bench-aikya [--json PATH] [--quick]
+
+Options:
+  --json PATH   Write machine-readable benchmark summary JSON to PATH
+  --quick       Use fewer hyperfine runs for faster sanity checks
+  -h, --help    Show this help
+EOF
+}
+
+while (($#)); do
+  case "$1" in
+    --json)
+      shift
+      (($#)) || { echo "bench-aikya: --json requires a path" >&2; exit 2; }
+      JSON_OUT="$1"
+      ;;
+    --quick)
+      QUICK=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "bench-aikya: unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+command -v hyperfine >/dev/null 2>&1 || { echo "bench-aikya: hyperfine not installed" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "bench-aikya: python3 not installed" >&2; exit 1; }
+
+WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ak-bench-XXXXXX")"
+chmod 700 "$WORK_ROOT"
+ISO_HOME="$WORK_ROOT/h"
+ISO_CFG="$ISO_HOME/.config"
+ISO_CACHE="$ISO_HOME/.cache"
+ISO_STATE="$ISO_HOME/.local/state"
+ISO_DATA="$ISO_HOME/.local/share"
+ISO_RT="$WORK_ROOT/rt"
+ISO_TMX="$WORK_ROOT/tmx"
+ISO_RES="$WORK_ROOT/res"
+mkdir -p -m 755 "$ISO_HOME" "$ISO_CFG" "$ISO_CACHE" "$ISO_STATE" "$ISO_DATA" "$ISO_HOME/Projects/sample-rust" "$ISO_RES"
+mkdir -p -m 700 "$ISO_RT" "$ISO_TMX"
+
+# Seed a tiny mock Cargo project for discovery/workspace benchmarks.
+printf '[package]\nname = "sample-rust"\nversion = "0.1.0"\n' >"$ISO_HOME/Projects/sample-rust/Cargo.toml"
+
+# Isolated environment without outer TMUX variables.
+export HOME="$ISO_HOME"
+export XDG_CONFIG_HOME="$ISO_CFG"
+export XDG_CACHE_HOME="$ISO_CACHE"
+export XDG_STATE_HOME="$ISO_STATE"
+export XDG_DATA_HOME="$ISO_DATA"
+export XDG_RUNTIME_DIR="$ISO_RT"
+export TMUX_TMPDIR="$ISO_TMX"
+export TMUX_CONF="$ISO_CFG/tmux"
+export TERM="${TERM:-xterm-256color}"
+[[ "$TERM" == "dumb" || -z "$TERM" ]] && export TERM="xterm-256color"
+unset TMUX TMUX_PANE TMUX_ORIGIN_PANE SUPERFILE_ORIGIN_PANE PALETTE_PANE || true
+
+# Mock pkill so theme-switch never signals user's live Kitty.
+MOCK_BIN="$WORK_ROOT/mockbin"
+mkdir -p "$MOCK_BIN"
+cat >"$MOCK_BIN/pkill" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod 0755 "$MOCK_BIN/pkill"
+export PATH="$MOCK_BIN:$PATH"
+
+NVIM_PID=""
+POPUP_PTY_PID=""
+
+cleanup() {
+  set +e
+  if [[ -n "$POPUP_PTY_PID" ]]; then
+    kill "$POPUP_PTY_PID" 2>/dev/null || true
+    wait "$POPUP_PTY_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$NVIM_PID" ]]; then
+    kill "$NVIM_PID" 2>/dev/null || true
+    wait "$NVIM_PID" 2>/dev/null || true
+  fi
+  for sock in bench-cold bench-warm bench-popup bench-poll; do
+    tmux -L "$sock" kill-server >/dev/null 2>&1 || true
+  done
+  rm -rf -- "$WORK_ROOT"
+}
+trap cleanup EXIT
+
+# Deploy AIKYA cleanly into isolated HOME and initialize dark theme cache.
+python3 "$REPO_ROOT/bin/sync" --repo-root "$REPO_ROOT" --home "$ISO_HOME" --apply >/dev/null
+"$ISO_CFG/tmux/scripts/theme-switch" dark >/dev/null
+
+# Pre-warm fish/nvim XDG dirs once before benchmarking.
+fish -ic exit >/dev/null 2>&1 || true
+nvim --headless +qa >/dev/null 2>&1 || true
+
+WARMUP_LONG=3
+RUNS_LONG=15
+WARMUP_MED=5
+RUNS_MED=25
+if (( QUICK )); then
+  WARMUP_LONG=1
+  RUNS_LONG=5
+  WARMUP_MED=2
+  RUNS_MED=8
+fi
+
+run_hf() {
+  local id="$1" warmup="$2" runs="$3" cmd="$4" prep="${5:-}" clean="${6:-}"
+  local out="$ISO_RES/${id}.json"
+  local -a args=(--style basic --warmup "$warmup" --runs "$runs" --export-json "$out")
+  [[ -n "$prep" ]] && args+=(--prepare "$prep")
+  [[ -n "$clean" ]] && args+=(--cleanup "$clean")
+  echo "[bench-aikya] running $id ($runs runs)..." >&2
+  hyperfine "${args[@]}" "$cmd" >/dev/null
+}
+
+# 1. Fish interactive startup
+run_hf "fish_startup" "$WARMUP_MED" "$RUNS_MED" "fish -ic exit"
+
+# 2. Neovim headless startup
+run_hf "nvim_headless" "$WARMUP_MED" "$RUNS_MED" "nvim --headless +qa"
+
+# 3. Tmux cold config load & warm session create/kill
+run_hf "tmux_cold" "$WARMUP_LONG" "$RUNS_LONG" \
+  "tmux -L bench-cold -f '$ISO_CFG/tmux/tmux.conf' new-session -d -s bench 'sleep 5'" \
+  "tmux -L bench-cold kill-server >/dev/null 2>&1 || true; while tmux -L bench-cold list-sessions >/dev/null 2>&1; do sleep 0.005; done; rm -f '$ISO_TMX/tmux-$(id -u)/bench-cold'" \
+  "tmux -L bench-cold kill-server >/dev/null 2>&1 || true; rm -f '$ISO_TMX/tmux-$(id -u)/bench-cold'"
+
+tmux -L bench-warm -f "$ISO_CFG/tmux/tmux.conf" new-session -d -s anchor 'sleep 60'
+run_hf "tmux_warm_session" "$WARMUP_MED" "$RUNS_MED" \
+  "tmux -L bench-warm new-session -d -s test-s 'sleep 5' && tmux -L bench-warm kill-session -t test-s"
+tmux -L bench-warm kill-server >/dev/null 2>&1 || true
+
+# 4. Workspace switching / sessionizer --startup (against isolated default tmux server in TMUX_TMPDIR)
+tmux -f "$ISO_CFG/tmux/tmux.conf" new-session -d -s anchor 'sleep 120'
+run_hf "sessionizer_startup" "$WARMUP_MED" "$RUNS_MED" \
+  "env -u TMUX -u TMUX_PANE SESSIONIZER_NO_EDITOR=1 '$ISO_CFG/tmux/scripts/sessionizer' --startup '$REPO_ROOT'"
+tmux kill-server >/dev/null 2>&1 || true
+while tmux list-sessions >/dev/null 2>&1; do sleep 0.005; done
+rm -f "$ISO_TMX/tmux-$(id -u)/default"
+
+# 5. Discovery & editor RPC routing latency
+run_hf "discovery_fd" "$WARMUP_LONG" "$RUNS_LONG" \
+  "fd --absolute-path --type d --hidden --no-require-git --exclude .git --exclude node_modules --exclude .cache --exclude target --exclude .venv --exclude venv --exclude .local --exclude .mozilla --max-depth 5 . '$ISO_HOME/Projects' '$ISO_CFG'"
+
+run_hf "tv_list_channels" "$WARMUP_MED" "$RUNS_MED" \
+  "tv --config-file '$ISO_CFG/television/config.toml' --cable-dir '$ISO_CFG/television/cable' list-channels"
+
+run_hf "sessionizer_refresh" 2 10 \
+  "'$ISO_CFG/tmux/scripts/sessionizer' --refresh"
+
+# Headless Neovim socket for probe-pid and editor-rpc.lua benchmarks
+NVIM_SOCK="$ISO_RT/bench-nvim.sock"
+TARGET_TXT="$WORK_ROOT/target.txt"
+printf 'hello bench\n' >"$TARGET_TXT"
+nvim --headless --listen "$NVIM_SOCK" >/dev/null 2>&1 &
+NVIM_PID=$!
+for _ in $(seq 1 60); do
+  [[ -S "$NVIM_SOCK" ]] && break
+  sleep 0.05
+done
+
+run_hf "probe_pid" "$WARMUP_LONG" "$RUNS_LONG" \
+  "'$ISO_CFG/tmux/scripts/probe-pid' '$NVIM_SOCK' 3"
+
+run_hf "editor_rpc_lua" "$WARMUP_LONG" "$RUNS_LONG" \
+  "nvim --headless -u NONE -i NONE -l '$ISO_CFG/tmux/scripts/editor-rpc.lua' '$NVIM_SOCK' '$TARGET_TXT'"
+
+kill "$NVIM_PID" 2>/dev/null || true
+wait "$NVIM_PID" 2>/dev/null || true
+NVIM_PID=""
+
+# 6. Tmux popup launch latency (real attached PTY client)
+tmux -L bench-popup -f "$ISO_CFG/tmux/tmux.conf" new-session -d -s pop 'sleep 120'
+python3 - "$ISO_TMX" <<'PY' &
+import os, pty, select, subprocess, sys, time
+env = os.environ.copy()
+env["TMUX_TMPDIR"] = sys.argv[1]
+master, slave = pty.openpty()
+proc = subprocess.Popen(
+    ["tmux", "-L", "bench-popup", "attach-session", "-t", "pop"],
+    stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True,
+)
+os.close(slave)
+while proc.poll() is None:
+    r, _, _ = select.select([master], [], [], 0.2)
+    if r:
+        try:
+            os.read(master, 4096)
+        except OSError:
+            break
+os.close(master)
+PY
+POPUP_PTY_PID=$!
+
+for _ in $(seq 1 50); do
+  cnt="$(tmux -L bench-popup list-clients 2>/dev/null | wc -l || echo 0)"
+  (( cnt >= 1 )) && break
+  sleep 0.05
+done
+
+run_hf "tmux_popup" "$WARMUP_LONG" "$RUNS_LONG" \
+  "tmux -L bench-popup display-popup -E -w 80% -h 80% true"
+
+kill "$POPUP_PTY_PID" 2>/dev/null || true
+wait "$POPUP_PTY_PID" 2>/dev/null || true
+POPUP_PTY_PID=""
+tmux -L bench-popup kill-server >/dev/null 2>&1 || true
+
+# Verify zero periodic statusline subprocess polling
+tmux -L bench-poll -f "$ISO_CFG/tmux/tmux.conf" new-session -d -s poll 'sleep 30'
+STATUS_LEFT="$(tmux -L bench-poll show-options -gv status-left)"
+STATUS_RIGHT="$(tmux -L bench-poll show-options -gv status-right)"
+STATUS_INTERVAL="$(tmux -L bench-poll show-options -gv status-interval)"
+tmux -L bench-poll kill-server >/dev/null 2>&1 || true
+
+python3 - "$ISO_RES" "$STATUS_LEFT" "$STATUS_RIGHT" "$STATUS_INTERVAL" "$JSON_OUT" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+res_dir = Path(sys.argv[1])
+status_left = sys.argv[2]
+status_right = sys.argv[3]
+status_interval = sys.argv[4]
+json_out = sys.argv[5]
+
+phase0 = {
+    "fish_startup": ("Fish interactive startup", "111.6 ms ± 10.3 ms", 111.6),
+    "nvim_headless": ("Neovim headless startup", "22.1 ms ± 5.1 ms", 22.1),
+    "tmux_cold": ("Tmux cold config load", "30.5 ms ± 1.4 ms", 30.5),
+    "tmux_warm_session": ("Tmux warm session create/kill", "9.1 ms ± 0.2 ms", 9.1),
+    "sessionizer_startup": ("Sessionizer --startup", "31.5 ms ± 2.1 ms", 31.5),
+    "discovery_fd": ("Project discovery (fd)", "10.3 ms ± 1.0 ms", 10.3),
+    "tv_list_channels": ("Television (tv list-channels)", "4.5 ms ± 0.4 ms", 4.5),
+    "sessionizer_refresh": ("Sessionizer --refresh", "40.1 ms ± 1.3 ms", 40.1),
+    "probe_pid": ("Neovim RPC PID probe (probe-pid)", "15.0 ms ± 3.2 ms", 15.0),
+    "editor_rpc_lua": ("Editor RPC routing (editor-rpc.lua)", "N/A (new)", None),
+    "tmux_popup": ("Tmux popup launch (display-popup)", "N/A (new)", None),
+}
+
+order = [
+    "fish_startup",
+    "nvim_headless",
+    "tmux_cold",
+    "tmux_warm_session",
+    "sessionizer_startup",
+    "discovery_fd",
+    "tv_list_channels",
+    "sessionizer_refresh",
+    "probe_pid",
+    "editor_rpc_lua",
+    "tmux_popup",
+]
+
+summary = {"results": {}, "statusline_polling_check": {}}
+print("\n=== AIKYA Post-Integration Benchmark Summary ===")
+print(f"{'Workload':38} {'Phase 0':20} {'Post-Integration':24} {'Delta':12}")
+print("-" * 96)
+
+for key in order:
+    p = res_dir / f"{key}.json"
+    if not p.is_file():
+        continue
+    data = json.loads(p.read_text(encoding="utf-8"))["results"][0]
+    mean_ms = data["mean"] * 1000.0
+    std_ms = (data.get("stddev") or 0.0) * 1000.0
+    min_ms = data["min"] * 1000.0
+    max_ms = data["max"] * 1000.0
+    label, p0_str, p0_mean = phase0[key]
+    cur_str = f"{mean_ms:.1f} ms ± {std_ms:.1f} ms"
+    if p0_mean is not None:
+        delta = mean_ms - p0_mean
+        pct = (delta / p0_mean) * 100.0
+        delta_str = f"{delta:+.1f} ms ({pct:+.1f}%)"
+    else:
+        delta_str = "baseline"
+    print(f"{label:38} {p0_str:20} {cur_str:24} {delta_str:12}")
+    summary["results"][key] = {
+        "label": label,
+        "phase0": p0_str,
+        "phase0_mean_ms": p0_mean,
+        "mean_ms": round(mean_ms, 2),
+        "stddev_ms": round(std_ms, 2),
+        "min_ms": round(min_ms, 2),
+        "max_ms": round(max_ms, 2),
+        "delta_str": delta_str,
+    }
+
+subproc_hits = re.findall(r"#\([^)]+\)", status_left + "\n" + status_right)
+summary["statusline_polling_check"] = {
+    "status_interval": status_interval,
+    "status_left": status_left,
+    "status_right": status_right,
+    "shell_interpolations_found": len(subproc_hits),
+}
+print("-" * 96)
+print(
+    f"Statusline polling check: status-interval={status_interval}, "
+    f"#(...) subprocess interpolations={len(subproc_hits)}"
+)
+
+if json_out:
+    Path(json_out).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+if subproc_hits:
+    raise SystemExit(f"Unexpected statusline subprocess interpolations: {subproc_hits}")
+PY

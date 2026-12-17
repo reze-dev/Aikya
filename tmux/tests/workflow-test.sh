@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # workflow-test · unit checks for session identity + workspace idempotency.
 set -uo pipefail
+unset TMUX TMUX_PANE TMUX_ORIGIN_PANE TMUX_PLUGIN_MANAGER_PATH
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-wf.XXXXXX")"
+mkdir -p "$TMP/tmx" && chmod 700 "$TMP/tmx"
+export TMUX_TMPDIR="$TMP/tmx"
+SOCK="wf_$$"
+cleanup(){ tmux -L "$SOCK" kill-server 2>/dev/null || true; rm -rf "$TMP"; }
+trap cleanup EXIT
 PASS=0; FAIL=0
 ok(){ echo "  ✓ $*"; PASS=$((PASS+1)); }
 no(){ echo "  ✗ $*"; FAIL=$((FAIL+1)); }
@@ -26,14 +33,12 @@ n3="$(session_name_for "/tmp/My Project/日本語")"
 [[ -n "$n3" && "$n3" != *" "* && "$n3" != *"/"* ]] && ok "spaces/unicode handled ($n3)" || no "spaces/unicode ($n3)"
 
 # 4. Symlink resolves to same canonical session.
-mkdir -p /tmp/wf_real && ln -sfn /tmp/wf_real /tmp/wf_link
-a="$(session_name_for "$(realpath /tmp/wf_real)")"
-b="$(session_name_for "$(realpath /tmp/wf_link)")"
+mkdir -p "$TMP/wf_real" && ln -sfn "$TMP/wf_real" "$TMP/wf_link"
+a="$(session_name_for "$(realpath "$TMP/wf_real")")"
+b="$(session_name_for "$(realpath "$TMP/wf_link")")"
 [[ "$a" == "$b" ]] && ok "symlink canonicalized" || no "symlink mismatch"
 
 # 5. Workspace idempotency on isolated socket.
-SOCK="wf_$$"
-trap 'tmux -L "$SOCK" kill-server 2>/dev/null || true; rm -rf /tmp/wf_real /tmp/wf_link' EXIT
 tmux -L "$SOCK" -f "$CONF/tmux.conf" new-session -d -s wf -c /tmp
 TMUX_CONF="$CONF" tmux -L "$SOCK" run-shell -b "TMUX_CONF=$CONF $CONF/scripts/workspace rust /tmp" 2>/dev/null
 sleep 0.6

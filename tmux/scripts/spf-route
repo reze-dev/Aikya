@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# spf-route · popup launcher for native Superfile `e` / `E` routing.
+#
+# Superfile uses EDITOR when its config `editor` field is blank, splits that
+# command statically, and execs it with the selected path appended as one argv.
+# This wrapper scopes EDITOR/PATH to the spf child process only and captures
+# the originating pane explicitly; it never infers the popup's active pane.
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+
+die() { printf 'spf-route: %s\n' "$*" >&2; exit 1; }
+
+pane="${SUPERFILE_ORIGIN_PANE:-${TMUX_ORIGIN_PANE:-}}"
+if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+  pane="$TMUX_PANE"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+
+cwd="$PWD"
+if (($# >= 1)); then
+  [[ -d "$1" ]] || die "not a directory: $1"
+  cwd="$1"
+elif [[ -n "$pane" ]]; then
+  resolved="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"
+  [[ -n "$resolved" && -d "$resolved" ]] && cwd="$resolved"
+fi
+
+command -v spf >/dev/null 2>&1 || die "superfile (spf) is not installed"
+[[ -x "$CONF/scripts/spf-editor" ]] || die "spf-editor helper is missing or not executable"
+
+# Scoped to this child only: the caller's environment is unchanged.
+if [[ "$CONF" == *[[:space:]]* ]]; then
+  export EDITOR="spf-editor"
+else
+  export EDITOR="$CONF/scripts/spf-editor"
+fi
+export SUPERFILE_ORIGIN_PANE="$pane"
+export PATH="$CONF/scripts:${PATH:-/usr/local/bin:/usr/bin:/bin}"
+
+exec spf "$cwd"

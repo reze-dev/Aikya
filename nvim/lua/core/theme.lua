@@ -366,6 +366,9 @@ function M.apply(theme, opts)
     vim.api.nvim_exec_autocmds("ColorScheme", { pattern = "base46-" .. theme, modeline = false })
     applying_from_cache = false
   end
+  if package.loaded.lualine then
+    pcall(require("lualine").refresh, { place = { "statusline" } })
+  end
   return true
 end
 

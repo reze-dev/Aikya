@@ -13,7 +13,7 @@ Verified on this machine: **Fish 4.6.0**, tmux 3.8, Fedora 45.
 - Fish is POSIX-incompatible, so **all helper scripts are bash or POSIX sh**
   with explicit `#!/usr/bin/env bash`; none are sourced by Fish.
 
-## What Fish should provide (recommended, not modified by this repo)
+## What Fish provides (managed by `bin/sync`)
 
 The existing `~/.config/fish/config.fish` already handles most of this. To
 keep tmux and Fish cooperating, ensure:
@@ -46,6 +46,9 @@ benchmark harness. This is shell cost, not tmux cost (a minimal shell is
 
 ## Cross-config changes made by this repo
 
-None. This repo does not edit `~/.config/fish/**`. The only expectations are:
-`/usr/bin/fish` exists and the clipboard provider (`wl-copy` or `xsel`) is on
-`PATH` — both verified by `scripts/healthcheck`.
+`bin/sync` manages `fish/` (`config.fish`, `conf.d/*.fish`, `functions/*.fish`,
+`completions/*.fish`) as regular files deployed to `~/.config/fish/`, while
+explicitly preserving `~/.config/fish/fish_variables` and
+`~/.config/fish/user.fish` (protected by `BUILTIN_PRESERVED_PATTERNS`). The only
+host expectations are that `/usr/bin/fish` exists and the clipboard provider
+(`wl-copy` or `xsel`) is on `PATH` — both verified by `scripts/healthcheck`.

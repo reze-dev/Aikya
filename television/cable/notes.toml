@@ -1,0 +1,29 @@
+[metadata]
+name = "notes"
+description = "Browse Obsidian vault Markdown notes ($NOTES_DIR, default ~/Notes)"
+
+[source]
+command = "notes=\"${NOTES_DIR:-$HOME/Notes}\"; case \"$notes\" in \"~\" ) notes=\"$HOME\" ;; \"~/\"* ) notes=\"$HOME/${notes#\\~/}\" ;; esac; if [ -d \"$notes\" ]; then if command -v fd >/dev/null 2>&1; then fd --absolute-path --type f --extension md . \"$notes\" 2>/dev/null; else find \"$notes\" \\( -path '*/.obsidian' -o -path '*/.git' -o -path '*/.trash' \\) -prune -o -type f -name '*.md' -print 2>/dev/null; fi; fi"
+
+[preview]
+command = "if command -v glow >/dev/null 2>&1; then glow -s \"${GLOW_STYLE:-dark}\" -w \"${FZF_PREVIEW_COLUMNS:-80}\" -- '{}'; elif command -v bat >/dev/null 2>&1; then bat -n --color=always --line-range=:250 -- '{}'; else head -n 250 -- '{}' 2>/dev/null || cat -- '{}'; fi"
+
+[keybindings]
+ctrl-e = "actions:edit"
+ctrl-g = "actions:glow"
+ctrl-o = "actions:obsidian"
+
+[actions.edit]
+description = "Open selected note in managed or local Neovim"
+command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
+mode = "execute"
+
+[actions.glow]
+description = "Open selected note in fullscreen glow pager (or less)"
+command = "if command -v glow >/dev/null 2>&1; then exec glow -s \"${GLOW_STYLE:-dark}\" -p -- '{}'; elif command -v less >/dev/null 2>&1; then exec less -- '{}'; else exec cat -- '{}'; fi"
+mode = "execute"
+
+[actions.obsidian]
+description = "Open selected note in Flatpak Obsidian"
+command = "if ! command -v flatpak >/dev/null 2>&1 || ! flatpak info md.obsidian.Obsidian >/dev/null 2>&1; then printf 'notes: flatpak or md.obsidian.Obsidian is not installed\\n' >&2; exit 1; fi; uri=$(python3 -c 'import os,sys,urllib.parse; print(\"obsidian://open?path=\" + urllib.parse.quote(os.path.realpath(sys.argv[1]), safe=\"/\"))' '{}'); exec flatpak run md.obsidian.Obsidian \"$uri\""
+mode = "execute"

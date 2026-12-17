@@ -1,0 +1,29 @@
+[metadata]
+name = "git-stash"
+description = "Browse Git stash entries with delta and difftastic previews (read-only)"
+
+[source]
+command = "if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git stash list --format='%gd\t%cr\t%gs' 2>/dev/null || true; fi"
+no_sort = true
+display = '{split:\t:0}  ({split:\t:1})  {split:\t:2}'
+output = '{split:\t:0}'
+
+[preview]
+command = [
+  { name = "Delta", run = '''
+s='{split:\t:0}'
+if command -v delta >/dev/null 2>&1; then
+  git stash show -p --color=always "$s" 2>/dev/null | delta --paging=never
+else
+  git stash show -p --color=always "$s" 2>/dev/null
+fi
+''' },
+  { name = "Difft", run = '''
+s='{split:\t:0}'
+if command -v difft >/dev/null 2>&1; then
+  git -c diff.external=difft stash show -p --ext-diff "$s" 2>/dev/null
+else
+  git stash show -p --color=always "$s" 2>/dev/null
+fi
+''' },
+]

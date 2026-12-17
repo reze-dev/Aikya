@@ -212,11 +212,13 @@ local function start(cmd, root, project_root, opts)
   end
 
   launch = function(command, directory)
-    if vim.fn.executable(command[1]) == 0 then
+    local resolved = require("core.toolchain").resolve_bin(command[1])
+    if vim.fn.executable(resolved) == 0 then
       on_exit(directory, { code = 1, signal = 0, stderr = "Build tool missing from PATH: " .. command[1] })
       return
     end
-    local ok, process = pcall(vim.system, command, {
+    local argv = vim.list_extend({ resolved }, vim.list_slice(command, 2))
+    local ok, process = pcall(vim.system, argv, {
       cwd = directory, text = true, detach = use_process_groups, env = opts.env or { NO_COLOR = "1" },
     }, vim.schedule_wrap(function(result) on_exit(directory, result) end))
     if ok then
@@ -230,7 +232,8 @@ end
 
 local function read_tasks(root)
   local path = vim.fs.joinpath(root, ".nvim-tasks.json")
-  if vim.fn.filereadable(path) == 0 then
+  local lstat = vim.uv.fs_lstat(path)
+  if not lstat or lstat.type ~= "file" or vim.fn.filereadable(path) == 0 then
     return nil, path
   end
   local ok, tasks = pcall(function()
@@ -253,12 +256,17 @@ local function cmake_configure_cmd(build_type, preset, directory)
   return cmd
 end
 
+local python_tasks = { "build", "lint", "sync", "test" }
 local build_tasks = {
-  ["go.mod"] = { "coverage" },
-  ["go.work"] = { "coverage" },
-  ["Cargo.toml"] = { "check", "clippy", "debug", "release" },
-  ["build.zig"] = { "debug", "release" },
-  ["CMakeLists.txt"] = { "configure", "debug", "preset", "release" },
+  ["go.mod"] = { "coverage", "lint", "test", "vet" },
+  ["go.work"] = { "coverage", "lint", "test", "vet" },
+  ["Cargo.toml"] = { "check", "clippy", "debug", "release", "test" },
+  ["build.zig"] = { "debug", "release", "test" },
+  ["CMakeLists.txt"] = { "configure", "debug", "preset", "release", "test" },
+  ["python"] = python_tasks,
+  ["pyproject.toml"] = python_tasks,
+  ["uv.lock"] = python_tasks,
+  ["requirements.txt"] = python_tasks,
 }
 
 function M.complete(lead, line, cursor)
@@ -305,12 +313,18 @@ function M.run(args)
       end
       cwd = vim.fs.dirname(file)
       command = go.command(cwd, "test", { "-cover", "." })
+    elseif task == "test" then
+      command = go.command(root, "test", { manifest == "go.work" and "all" or "./..." })
+    elseif task == "vet" then
+      command = go.command(root, "vet", { manifest == "go.work" and "all" or "./..." })
+    elseif task == "lint" then
+      command = { "golangci-lint", "run" }
     else
       command = go.command(root, "build", { manifest == "go.work" and "all" or "./..." })
     end
   elseif manifest == "Cargo.toml" then
     local first_option = 2
-    if task == "check" or task == "clippy" then
+    if task == "check" or task == "clippy" or task == "test" then
       command = { "cargo", task, "--message-format=short" }
     elseif task == "release" then
       command = { "cargo", "build", "--release", "--message-format=short" }
@@ -327,9 +341,28 @@ function M.run(args)
   elseif manifest == "build.zig" then
     if task == "release" then
       command = { "zig", "build", "-Doptimize=ReleaseSafe" }
+    elseif task == "test" then
+      command = { "zig", "build", "test" }
     elseif task == "debug" then
       command = { "zig", "build" }
     elseif task then
+      command = nil
+    end
+  elseif manifest == "python" or manifest == "pyproject.toml" or manifest == "uv.lock" or manifest == "requirements.txt" then
+    local python = require("languages.python")
+    if not task or task == "test" then
+      if vim.fn.executable("uv") == 1 and (vim.uv.fs_stat(vim.fs.joinpath(root, "uv.lock")) or vim.uv.fs_stat(vim.fs.joinpath(root, "pyproject.toml"))) then
+        command = { "uv", "run", "--no-sync", "pytest" }
+      else
+        command = { python.tool(root, "pytest") }
+      end
+    elseif task == "lint" then
+      command = { python.tool(root, "ruff"), "check", "." }
+    elseif task == "sync" then
+      command = { "uv", "sync" }
+    elseif task == "build" then
+      command = { "uv", "build" }
+    else
       command = nil
     end
   elseif manifest == "CMakeLists.txt" then
@@ -383,6 +416,13 @@ function M.run(args)
         return
       end
       command = { "cmake", "--build", "--preset", profile }
+    elseif task == "test" then
+      cwd = project.cmake_dir(root)
+      if not cwd or not vim.uv.fs_stat(cwd .. "/CMakeCache.txt") then
+        vim.notify("Run :Build configure or set b:cmake_build_dir to an existing build tree.", vim.log.levels.WARN)
+        return
+      end
+      command = { "ctest", "--test-dir", ".", "--output-on-failure" }
     elseif not task then
       cwd = project.cmake_dir(root)
       if not cwd or not vim.uv.fs_stat(cwd .. "/CMakeCache.txt") then

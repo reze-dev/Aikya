@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# tv-popup · Television (`tv`) discovery popup for Tmux `Prefix T`.
+#
+# Runs in the origin pane's `#{pane_current_path}` (`TMUX_ORIGIN_PANE`),
+# resolves `tv` dynamically via `command -v tv` (respecting `/usr/local/bin/tv`
+# or PATH overrides), and routes selections cleanly:
+#   - files        -> editor --focus --pane "$pane" -- FILES... (NO --create)
+#   - directories  -> new tmux window in origin session (or sessionizer for projects)
+#   - tmux session -> tmux switch-client
+#   - tmux window  -> tmux switch-client / select-window
+#   - missing tv   -> graceful message (and exit 0)
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+
+note() { printf 'tv-popup: %s\n' "$*" >&2; }
+
+channel="${1:-}"
+if [[ "$channel" == "-h" || "$channel" == "--help" ]]; then
+  cat >&2 <<'EOF'
+Usage: tv-popup [CHANNEL]
+Run Television discovery in the caller pane directory and route selections.
+EOF
+  exit 0
+fi
+
+# Explicit origin pane only. Never query an implicit active pane.
+pane="${TMUX_ORIGIN_PANE:-${PALETTE_PANE:-}}"
+if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+  pane="$TMUX_PANE"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+
+cwd="$PWD"
+session_id=""
+if [[ -n "$pane" && -n "${TMUX:-}" ]]; then
+  resolved="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"
+  [[ -n "$resolved" && -d "$resolved" ]] && cwd="$resolved"
+  session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
+fi
+cd -- "$cwd" 2>/dev/null || true
+
+tv_bin="$(command -v tv 2>/dev/null || true)"
+if [[ -z "$tv_bin" ]]; then
+  note "television (tv) is not installed; install tv or use Prefix . (fzf palette)"
+  if [[ -t 0 && -t 1 && "${TV_POPUP_NO_WAIT:-0}" != "1" ]]; then
+    printf 'Press Enter to close...' >&2
+    read -r -t 5 _ || true
+  fi
+  exit 0
+fi
+
+# Locate AIKYA television config/cable dir cleanly (deployed XDG or repo-relative).
+tv_dir=""
+for cand in \
+  "${TV_CONFIG_DIR:-}" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/television" \
+  "$(cd -- "$CONF/../television" 2>/dev/null && pwd || true)"
+do
+  if [[ -n "$cand" && -f "$cand/config.toml" ]]; then
+    tv_dir="$cand"
+    break
+  fi
+done
+
+tv_args=()
+if [[ -n "$tv_dir" ]]; then
+  tv_args+=(--config-file "$tv_dir/config.toml")
+  [[ -d "$tv_dir/cable" ]] && tv_args+=(--cable-dir "$tv_dir/cable")
+fi
+[[ -n "$channel" ]] && tv_args+=("$channel")
+
+# Non-TTY guard before invoking tv (analogous to palette / notes-picker).
+if [[ "${TV_ASSUME_TTY:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
+  note "needs an interactive terminal; nothing changed"
+  exit 0
+fi
+
+root="$(integration_runtime_root)" || exit 1
+out_file="$(mktemp "$root/tv-out.XXXXXX")" || exit 1
+trap 'rm -f -- "$out_file"' EXIT
+
+# Allow cancellation (Esc / Ctrl-C -> 130/1) to exit cleanly.
+"$tv_bin" "${tv_args[@]}" >"$out_file" || true
+
+[[ -s "$out_file" ]] || exit 0
+
+selections=()
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ -n "$line" ]] && selections+=("$line")
+done <"$out_file"
+
+((${#selections[@]})) || exit 0
+
+# Helper to route files verbatim without --create.
+route_files() {
+  (($#)) || return 0
+  local helper="$CONF/scripts/editor"
+  if [[ -x "$helper" ]]; then
+    if [[ -n "$pane" ]]; then
+      exec "$helper" --focus --pane "$pane" -- "$@"
+    fi
+    exec "$helper" --focus -- "$@"
+  fi
+  command -v nvim >/dev/null 2>&1 || { note "editor helper and nvim are unavailable"; exit 1; }
+  exec nvim -- "$@"
+}
+
+# Handle single non-file routing targets (directories, tmux sessions/windows).
+if ((${#selections[@]} == 1)); then
+  sel="${selections[0]}"
+
+  if [[ -d "$sel" ]]; then
+    if [[ "$channel" == "projects" && -x "$CONF/scripts/sessionizer" ]]; then
+      exec "$CONF/scripts/sessionizer" "$sel"
+    elif [[ -n "${TMUX:-}" && -n "$session_id" ]]; then
+      tmux new-window -t "${session_id}:" -c "$sel"
+      exit 0
+    elif [[ -x "$CONF/scripts/sessionizer" ]]; then
+      exec "$CONF/scripts/sessionizer" "$sel"
+    else
+      route_files "$sel"
+    fi
+  fi
+
+  # Tmux session / window switching when selection is not an existing file path.
+  if [[ ! -e "$sel" && -n "${TMUX:-}" ]]; then
+    if [[ "$channel" == "tmux-sessions" ]] || tmux has-session -t "=$sel" 2>/dev/null; then
+      tmux switch-client -t "=$sel"
+      exit 0
+    fi
+    if [[ "$channel" == "tmux-windows" || "$sel" =~ ^[^:]+:[0-9]+$ ]] && tmux list-panes -t "$sel" >/dev/null 2>&1; then
+      tmux switch-client -t "$sel"
+      exit 0
+    fi
+    # Handle `file:line` or `file:line:col` output if code channel emits line numbers.
+    if [[ "$sel" =~ ^(.+):([0-9]+)(:[0-9]+)?$ && -f "${BASH_REMATCH[1]}" ]]; then
+      route_files "${BASH_REMATCH[1]}"
+    fi
+  fi
+fi
+
+# Default: treat selections as files and route verbatim to managed/local Neovim.
+route_files "${selections[@]}"

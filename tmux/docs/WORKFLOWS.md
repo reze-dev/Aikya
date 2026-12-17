@@ -27,7 +27,7 @@ Here **prefix** means press and release `Ctrl+Space` (or `Ctrl+b`), then press t
 
 1. **Edit.** Press `f` on the dashboard, or `Space f f` in Normal mode, to find a file. Use `Space f g` to search its contents across the project. Save with `Space w`.
 2. **Test.** Press `Space t t` in a supported test to run the nearest case. For a long-running command, press `prefix 2` and run it in Fish. For example, run `go test ./...` in the Go project. Press `prefix 1` to return to the editor.
-3. **Review.** Press `prefix g` for Lazygit in the current pane's directory. Press `q` to return.
+3. **Review.** Press `prefix g` for the native Git workbench (`git-workbench` using `delta`, `difft`, and `tv` channels) in the current pane's directory. Press `q` / `Esc` to return.
 4. **Switch projects.** Press `prefix f` to pick a project or `prefix S` to choose an open session. The first project's processes keep running.
 5. **Leave and resume.** Press `prefix d` to detach. Run the same `dev DIRECTORY` later to resume. Live sessions last for the lifetime of the tmux server. After a reboot, start the project again and use `Space q s` to restore a saved Neovim session.
 
@@ -45,7 +45,7 @@ Here **prefix** means press and release `Ctrl+Space` (or `Ctrl+b`), then press t
 
 ## Add windows for a larger project
 
-Press `prefix w` in a project pane and choose General, Go, Python, Rust, C/C++, Infra or Monitor. The layout adds missing named windows in that pane's directory. For example, Go adds `run`, `test`, `logs` and `git` alongside your editor. Select one by its number in the status bar. Run build, test and deployment commands yourself when needed. The Monitor preset starts btop.
+Press `prefix w` in a project pane and choose General, Go, Python, Rust, C/C++, Zig, Infra or Monitor. The layout adds missing named windows in that pane's directory. For example, Go adds `run`, `test`, `logs` and `git` alongside your editor. Select one by its number in the status bar. Run build, test and deployment commands yourself when needed. The Monitor preset starts btop.
 
 The project picker scans `~/Projects`, common source directories and `~/.config`, and caches results for one hour. To limit discovery to your projects, set `set -Ux TMUX_PROJECT_DIRS "$HOME/Projects"` in Fish and run `dev --refresh`. An explicit `dev DIRECTORY` works anywhere.
 
@@ -71,5 +71,7 @@ workspace scaffolding, not process checkpointing.
 - `prefix u` → dark/light. Or `scripts/theme-switch dark|light`.
 - Applies to the live server; sessions and processes are untouched.
 - Selection persists in `themes/active.theme`.
-- `scripts/theme-gen <variant>` emits `$XDG_CACHE_HOME/tmux/palette.env` for
-  app adapters. See docs/TUI.md for live-reload support per app.
+- `scripts/theme-gen <variant>` emits `$XDG_CACHE_HOME/aikya/theme/` adapters
+  (`palette.fish`, `fzf.{sh,fish}`, `starship.toml`, `delta.gitconfig`,
+  `glow-style.json`, and downstream themes). See `tmux/docs/TUI.md` for live-reload
+  support per app.

@@ -4,7 +4,10 @@ set -eu
 config=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
+export XDG_CONFIG_HOME="$fixture/cfg"
 export XDG_STATE_HOME="$fixture/state" NVIM_SMOKE_CONFIG="$config"
+mkdir -p "$XDG_CONFIG_HOME"
+ln -s -- "$config" "$XDG_CONFIG_HOME/nvim"
 mkdir -p "$fixture/go" "$fixture/python" "$fixture/c" "$fixture/rust/src"
 printf 'module example.com/debug\n\ngo 1.22\n' > "$fixture/go/go.mod"
 printf 'package main\n\nimport "fmt"\n\nfunc main() {\n value := 41\n value++\n fmt.Println(value)\n}\n' > "$fixture/go/main.go"

@@ -16,7 +16,7 @@ local function format_on_save(event)
   end
   local pack = require("core.pack")
   if pack.is_loaded("conform.nvim") or pack.load("conform.nvim") then
-    require("conform").format({ bufnr = buf, async = false, timeout_ms = 750, lsp_format = "fallback" })
+    require("conform").format({ bufnr = buf, async = false, timeout_ms = 1500, lsp_format = "fallback" })
   end
 end
 
@@ -97,6 +97,16 @@ return {
         },
         ruff_format = { command = python_ruff },
         ruff_organize_imports = { command = python_ruff },
+        terraform_fmt = {
+          command = function()
+            return require("core.toolchain").resolve_bin("terraform")
+          end,
+        },
+        zigfmt = {
+          command = function()
+            return require("core.toolchain").resolve_bin("zig")
+          end,
+        },
         sqlfluff = {
           command = function(_, ctx) return require("languages.sql").command(ctx.filename) end,
           cwd = function(_, ctx) return require("languages.sql").root(ctx.filename) end,

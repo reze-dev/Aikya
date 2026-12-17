@@ -1,4 +1,3 @@
-# managed by tmux theme-gen
-theme = "tmux-dark"
+theme = "aikya-active"
 ignore_missing_fields = true
 cd_on_quit = true

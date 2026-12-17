@@ -19,7 +19,7 @@ In Kitty, run `dev ~/Projects/go-hello` at the Fish prompt, or use
 tmux                       # start / attach
 # inside tmux:
 #   prefix + f   project sessionizer (create or reuse a session)
-#   prefix + w   workspace layout menu (general/go/python/rust/cpp/infra/monitor)
+#   prefix + w   workspace layout menu (general/go/python/rust/cpp/zig/infra/monitor)
 #   prefix + a   searchable TUI app launcher
 #   prefix + D   dashboard
 #   prefix + ?   keybinding reference
@@ -45,7 +45,7 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 | `copy-test` | copy-mode selection, Unicode/multiline buffers, OSC52 |
 | `nvim-nav-test` | Neovim split ↔ tmux pane routing (C-h/j/k/l), edge vs internal |
 | `popup-test` | display-popup execution, cwd, client/session safety |
-| `theme-test` | fzf/bat/btop/k9s/lazygit/superfile adapters, determinism, no-clobber |
+| `theme-test` | fzf/bat/btop/k9s/television/superfile/delta/glow/starship adapters, determinism, no-clobber |
 
 ## Layout
 
@@ -86,7 +86,8 @@ N=100 ~/.config/tmux/benchmarks/bench.sh ~/.config/tmux/tmux.conf local
 4. **Event-driven before polling** — hooks, not timers, update cached state.
 5. **Project-aware, idempotent sessions** — stable path-hash identity.
 6. **Operational safety** — no auto-run build/deploy commands; no automatic
-   process replay; `allow-passthrough` off by default.
+   process replay; `allow-passthrough on` guarded for `tmux >= 3.3` (active
+   pane forwards Kitty graphics while background panes stay blocked).
 
 ## Documentation
 

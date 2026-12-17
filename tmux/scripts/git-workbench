@@ -1,0 +1,828 @@
+#!/usr/bin/env bash
+# git-workbench · Native AIKYA Git workbench (delta + difft + tv + nvim).
+#
+# Launched via Tmux `Prefix g` (display-popup) or Fish `Ctrl-g`.
+# Defaults strictly to read-only inspection (status, diff, log, branches,
+# worktrees, stashes, repos). Selected files hand off verbatim to managed
+# Neovim via `editor --focus` (without `--create`) or local `nvim --`.
+# Destructive actions are never bound to one-key auto-actions and always
+# require explicit typed confirmation.
+set -euo pipefail
+
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ -r "$CONF/scripts/_integration.sh" ]]; then
+  # shellcheck source=/dev/null
+  . "$CONF/scripts/_integration.sh"
+fi
+
+note() { printf 'git-workbench: %s\n' "$*" >&2; }
+die() { note "$*"; exit 2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Explicit origin pane resolution (never guess active pane).
+pane="${TMUX_ORIGIN_PANE:-${PALETTE_PANE:-}}"
+if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+  pane="$TMUX_PANE"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+
+cwd="$PWD"
+session_id=""
+if [[ -n "$pane" && -n "${TMUX:-}" ]]; then
+  resolved="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"
+  [[ -n "$resolved" && -d "$resolved" ]] && cwd="$resolved"
+  session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
+fi
+
+action=""
+channel_arg=""
+diff_tool="delta"
+explicit_dir=""
+
+usage() {
+  cat <<'EOF'
+Usage: git-workbench [OPTIONS] [DIR]
+
+Native read-only-first Git workbench powered by git, delta, difft, tv, and nvim.
+
+Options:
+  --dir DIR            Start in DIR instead of origin pane directory
+  --status             Print repo/worktree header and git status -sb
+  --diff [delta|difft] Print working-tree/HEAD diff using delta or difft
+  --log                Print recent commit log
+  --branches           Print local branches
+  --worktrees          Print worktrees with [main] / [linked] differentiation
+  --stashes            Print stash list
+  --channel NAME       Open a Television git-* channel directly
+  --action ACTION      Invoke a specific workbench action
+  -h, --help           Show this help
+EOF
+}
+
+while (($#)); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dir)
+      shift
+      (($#)) || die "--dir requires a path"
+      explicit_dir="$1"
+      ;;
+    --status) action="cli_status" ;;
+    --diff)
+      action="cli_diff"
+      if [[ "${2:-}" == "delta" || "${2:-}" == "difft" ]]; then
+        diff_tool="$2"
+        shift
+      fi
+      ;;
+    --log) action="cli_log" ;;
+    --branches) action="cli_branches" ;;
+    --worktrees) action="cli_worktrees" ;;
+    --stashes) action="cli_stashes" ;;
+    --channel)
+      shift
+      (($#)) || die "--channel requires a channel name"
+      action="cli_channel"
+      channel_arg="$1"
+      ;;
+    --action)
+      shift
+      (($#)) || die "--action requires an action name"
+      action="$1"
+      ;;
+    --)
+      shift
+      if (($#)) && [[ -z "$explicit_dir" ]]; then
+        explicit_dir="$1"
+      fi
+      break
+      ;;
+    -*)
+      die "unknown option: $1"
+      ;;
+    *)
+      if [[ -z "$explicit_dir" ]]; then
+        explicit_dir="$1"
+      else
+        die "unexpected argument: $1"
+      fi
+      ;;
+  esac
+  shift
+done
+
+if [[ -n "$explicit_dir" ]]; then
+  [[ -d "$explicit_dir" ]] || { note "directory not found: $explicit_dir"; exit 1; }
+  cwd="$(realpath -e -- "$explicit_dir")"
+fi
+
+have git || { note "git is not installed"; exit 0; }
+
+repo_root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -n "$repo_root" ]]; then
+  repo_root="$(realpath -e -- "$repo_root" 2>/dev/null || printf '%s' "$repo_root")"
+fi
+
+locate_tv_dir() {
+  local cand
+  for cand in \
+    "${TV_CONFIG_DIR:-}" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/television" \
+    "$(cd -- "$CONF/../television" 2>/dev/null && pwd || true)"
+  do
+    if [[ -n "$cand" && -f "$cand/config.toml" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+run_tv_channel() {
+  local ch="$1"
+  local tv_bin tv_dir
+  tv_bin="$(command -v tv 2>/dev/null || true)"
+  [[ -n "$tv_bin" ]] || return 127
+  local -a args=()
+  if tv_dir="$(locate_tv_dir)"; then
+    args+=(--config-file "$tv_dir/config.toml")
+    [[ -d "$tv_dir/cable" ]] && args+=(--cable-dir "$tv_dir/cable")
+  fi
+  args+=("$ch")
+  (cd -- "${repo_root:-$cwd}" && "$tv_bin" "${args[@]}") || true
+}
+
+pager_cmd() {
+  if have delta && [[ "${1:-}" != "raw" ]]; then
+    delta --paging=always
+  elif have less; then
+    less -R
+  else
+    cat
+  fi
+}
+
+repo_worktree_info() {
+  local dir="$1"
+  local branch gdir cdir cg cc repo wt_kind="[main worktree]"
+  branch="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null \
+    || git -C "$dir" rev-parse --short HEAD 2>/dev/null || printf 'HEAD')"
+  gdir="$(git -C "$dir" rev-parse --git-dir 2>/dev/null || true)"
+  cdir="$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null || true)"
+  cg="$(cd -- "$dir" && realpath -e -- "$gdir" 2>/dev/null || true)"
+  cc="$(cd -- "$dir" && realpath -e -- "$cdir" 2>/dev/null || true)"
+  if [[ -n "$cc" && "$(basename "$cc")" == ".git" ]]; then
+    repo="$(basename "$(dirname "$cc")")"
+  elif [[ -n "$cc" ]]; then
+    repo="$(basename "$cc")"
+  else
+    repo="$(basename "$dir")"
+  fi
+  if [[ -n "$cg" && -n "$cc" && "$cg" != "$cc" ]]; then
+    wt_kind="[linked worktree: $(basename "$dir")]"
+  fi
+  printf '%s\t%s\t%s\n' "$repo" "$branch" "$wt_kind"
+}
+
+escape_display_var() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  DISPLAY_ESC="$s"
+}
+
+repo_banner() {
+  local dir="${repo_root:-}"
+  if [[ -z "$dir" ]]; then
+    printf 'Not inside a Git repository (%s)' "$cwd"
+    return 0
+  fi
+  local repo branch wt_kind
+  IFS=$'\t' read -r repo branch wt_kind <<<"$(repo_worktree_info "$dir")"
+  local staged=0 unstaged=0 untracked=0 rec xy
+  while IFS= read -r -d '' rec; do
+    [[ -n "$rec" ]] || continue
+    xy="${rec:0:2}"
+    if [[ "${xy:0:1}" == "R" || "${xy:0:1}" == "C" ]]; then
+      IFS= read -r -d '' _ || true
+    fi
+    if [[ "$xy" == "??" ]]; then
+      untracked=$((untracked + 1))
+    else
+      [[ "${xy:0:1}" != " " ]] && staged=$((staged + 1))
+      [[ "${xy:1:1}" != " " ]] && unstaged=$((unstaged + 1))
+    fi
+  done < <(git -C "$dir" status --porcelain=v1 -z 2>/dev/null || true)
+  printf 'repo: %s | branch: %s | %s | staged:%d modified:%d untracked:%d' \
+    "$repo" "$branch" "$wt_kind" "$staged" "$unstaged" "$untracked"
+}
+
+open_in_editor() {
+  (($#)) || return 0
+  local -a abs=()
+  local p
+  for p in "$@"; do
+    [[ -n "$p" ]] || continue
+    if [[ "$p" != /* && -n "$repo_root" && -e "$repo_root/$p" ]]; then
+      abs+=("$repo_root/$p")
+    elif [[ "$p" != /* && -e "$cwd/$p" ]]; then
+      abs+=("$cwd/$p")
+    else
+      abs+=("$p")
+    fi
+  done
+  ((${#abs[@]})) || return 0
+
+  local helper="$CONF/scripts/editor"
+  if [[ -x "$helper" ]]; then
+    local -a args=(--focus)
+    [[ -n "$pane" ]] && args+=(--pane "$pane")
+    "$helper" "${args[@]}" -- "${abs[@]}" && return 0
+  fi
+  if have nvim; then
+    nvim -- "${abs[@]}"
+    return $?
+  fi
+  note "neither managed editor helper nor nvim is available"
+  return 1
+}
+
+# Explicit typed confirmation guard for destructive actions.
+# Returns 0 iff the user types the exact required token.
+confirm_destructive() {
+  local prompt="$1" expected="$2" reply=""
+  printf '\n[CONFIRMATION REQUIRED] %s\n' "$prompt" >&2
+  printf 'Type "%s" exactly to proceed (anything else cancels): ' "$expected" >&2
+  if ! IFS= read -r reply; then
+    printf '\nCancelled (no changes made).\n' >&2
+    return 1
+  fi
+  if [[ "$reply" != "$expected" ]]; then
+    printf 'Cancelled: confirmation did not match "%s" (no changes made).\n' "$expected" >&2
+    return 1
+  fi
+  return 0
+}
+
+cli_status() {
+  [[ -n "$repo_root" ]] || { printf '%s\n' "$(repo_banner)"; return 0; }
+  printf '%s\n' "$(repo_banner)"
+  git -C "$repo_root" --no-pager status -sb
+}
+
+cli_diff() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local tool="$diff_tool"
+  if [[ "$tool" == "difft" ]] && have difft; then
+    {
+      git -C "$repo_root" -c diff.external=difft diff 2>/dev/null || true
+      git -C "$repo_root" -c diff.external=difft diff --cached 2>/dev/null || true
+    }
+  elif have delta; then
+    {
+      git -C "$repo_root" diff --color=always 2>/dev/null || true
+      git -C "$repo_root" diff --cached --color=always 2>/dev/null || true
+    } | delta --paging=never
+  else
+    git -C "$repo_root" --no-pager diff --color=always 2>/dev/null || true
+    git -C "$repo_root" --no-pager diff --cached --color=always 2>/dev/null || true
+  fi
+}
+
+cli_log() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  git -C "$repo_root" --no-pager log --oneline --graph --decorate -30
+}
+
+cli_branches() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  git -C "$repo_root" --no-pager branch -vv
+}
+
+cli_worktrees() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  git -C "$repo_root" worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / { wt=substr($0, 10); head=""; br="" }
+    /^HEAD /     { head=substr($0, 6, 8) }
+    /^branch /   { br=substr($0, 8); sub(/^refs\/heads\//, "", br) }
+    /^detached/  { br="detached@" head }
+    /^bare/      { br="(bare)" }
+    /^$/ {
+      if (wt != "") {
+        tag = (idx == 0) ? "[main]" : "[linked]"
+        idx++
+        if (br == "") br = head
+        printf "%-8s  %-24s  %s\n", tag, br, wt
+        wt=""
+      }
+    }
+    END {
+      if (wt != "") {
+        tag = (idx == 0) ? "[main]" : "[linked]"
+        if (br == "") br = head
+        printf "%-8s  %-24s  %s\n", tag, br, wt
+      }
+    }
+  '
+}
+
+cli_stashes() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  git -C "$repo_root" --no-pager stash list
+}
+
+action_status() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if have tv; then
+    local out sel=()
+    out="$(run_tv_channel git-status)"
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && sel+=("$line")
+    done <<<"$out"
+    if ((${#sel[@]})); then
+      open_in_editor "${sel[@]}" || return $?
+      return 99
+    fi
+    return 0
+  fi
+  if have fzf; then
+    local -a raw_paths=() statuses=() selected=()
+    local rec xy p idx
+    while IFS= read -r -d '' rec; do
+      [[ -n "$rec" ]] || continue
+      xy="${rec:0:2}"
+      p="${rec:3}"
+      if [[ "${xy:0:1}" == "R" || "${xy:0:1}" == "C" ]]; then
+        IFS= read -r -d '' _ || true
+      fi
+      statuses+=("$xy")
+      raw_paths+=("$p")
+    done < <(git -C "$repo_root" status --porcelain=v1 -z -uall 2>/dev/null || true)
+    ((${#raw_paths[@]})) || { note "working tree clean"; return 0; }
+
+    export AIKYA_REPO_ROOT="$repo_root"
+    while IFS= read -r -d '' rec; do
+      idx="${rec%%:*}"
+      if [[ "$idx" =~ ^[0-9]+$ ]] && (( idx < ${#raw_paths[@]} )); then
+        selected+=("${raw_paths[$idx]}")
+      fi
+    done < <(
+      {
+        local i=0
+        for p in "${raw_paths[@]}"; do
+          escape_display_var "$p"
+          printf '%d:%s\t%s\0' "$i" "${statuses[$i]}" "$DISPLAY_ESC"
+          i=$((i + 1))
+        done
+      } | { SHELL=/bin/sh fzf --read0 --print0 --delimiter=$'\t' --with-nth=1,2 --reverse --height=100% --prompt='git-status ❯ ' \
+            --header='Enter: open in Neovim | Esc: back' \
+            --preview='git -C "$AIKYA_REPO_ROOT" diff --color=always HEAD -- {2} 2>/dev/null || cat -- "$AIKYA_REPO_ROOT"/{2}' || true; }
+    )
+    if ((${#selected[@]})); then
+      open_in_editor "${selected[@]}" || return $?
+      return 99
+    fi
+    return 0
+  fi
+  cli_status | pager_cmd raw
+}
+
+action_diff() {
+  local mode="${1:-delta}"
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if have tv && [[ "${GIT_WORKBENCH_USE_PAGER:-0}" != "1" ]]; then
+    local out sel=()
+    out="$(run_tv_channel git-diff)"
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && sel+=("$line")
+    done <<<"$out"
+    if ((${#sel[@]})); then
+      open_in_editor "${sel[@]}" || return $?
+      return 99
+    fi
+    return 0
+  fi
+  if [[ "$mode" == "difft" ]] && have difft; then
+    {
+      git -C "$repo_root" -c diff.external=difft diff 2>/dev/null || true
+      git -C "$repo_root" -c diff.external=difft diff --cached 2>/dev/null || true
+    } | pager_cmd raw
+  else
+    {
+      git -C "$repo_root" diff --color=always 2>/dev/null || true
+      git -C "$repo_root" diff --cached --color=always 2>/dev/null || true
+    } | pager_cmd
+  fi
+}
+
+action_diff_pager() {
+  local mode="${1:-delta}"
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if [[ "$mode" == "difft" ]] && have difft; then
+    {
+      git -C "$repo_root" -c diff.external=difft diff 2>/dev/null || true
+      git -C "$repo_root" -c diff.external=difft diff --cached 2>/dev/null || true
+    } | pager_cmd raw
+  else
+    {
+      git -C "$repo_root" diff --color=always 2>/dev/null || true
+      git -C "$repo_root" diff --cached --color=always 2>/dev/null || true
+    } | pager_cmd
+  fi
+}
+
+action_log() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if have tv; then
+    local hash
+    hash="$(run_tv_channel git-log | head -n1)"
+    [[ -n "$hash" ]] || return 0
+    if have delta; then
+      git -C "$repo_root" show --stat --patch --color=always "$hash" | delta --paging=always
+    else
+      git -C "$repo_root" show --stat --patch --color=always "$hash" | pager_cmd raw
+    fi
+    return 0
+  fi
+  cli_log | pager_cmd raw
+}
+
+action_branches() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if have tv; then
+    local branch
+    branch="$(run_tv_channel git-branch | head -n1)"
+    [[ -n "$branch" ]] || return 0
+    git -C "$repo_root" --no-pager log --oneline --graph --decorate --color=always -n 30 "$branch" | pager_cmd raw
+    return 0
+  fi
+  cli_branches | pager_cmd raw
+}
+
+action_worktrees() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local wt=""
+  if have tv; then
+    wt="$(run_tv_channel git-worktree | head -n1)"
+  elif have fzf; then
+    wt="$(cli_worktrees | fzf --reverse --height=100% --prompt='worktree ❯ ' | awk '{print $NF}' || true)"
+  else
+    cli_worktrees | pager_cmd raw
+    return 0
+  fi
+  [[ -n "$wt" && -d "$wt" ]] || return 0
+  if [[ -x "$CONF/scripts/sessionizer" ]]; then
+    "$CONF/scripts/sessionizer" "$wt" || return $?
+    return 99
+  elif [[ -n "${TMUX:-}" && -n "$session_id" ]]; then
+    tmux new-window -t "${session_id}:" -c "$wt" || return $?
+    return 99
+  else
+    open_in_editor "$wt" || return $?
+    return 99
+  fi
+}
+
+action_stashes() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  if have tv; then
+    local st
+    st="$(run_tv_channel git-stash | head -n1)"
+    [[ -n "$st" ]] || return 0
+    if have delta; then
+      git -C "$repo_root" stash show -p --color=always "$st" | delta --paging=always
+    else
+      git -C "$repo_root" stash show -p --color=always "$st" | pager_cmd raw
+    fi
+    return 0
+  fi
+  cli_stashes | pager_cmd raw
+}
+
+action_repos() {
+  local repo=""
+  if have tv; then
+    repo="$(run_tv_channel git-repos | head -n1)"
+  elif [[ -x "$CONF/scripts/sessionizer" ]]; then
+    "$CONF/scripts/sessionizer" || return $?
+    return 99
+  fi
+  [[ -n "$repo" && -d "$repo" ]] || return 0
+  if [[ -x "$CONF/scripts/sessionizer" ]]; then
+    "$CONF/scripts/sessionizer" "$repo" || return $?
+    return 99
+  fi
+  open_in_editor "$repo" || return $?
+  return 99
+}
+
+pick_repo_files() {
+  local prompt="$1" mode="${2:-all}"
+  [[ -n "$repo_root" ]] || return 0
+  local -a candidates=()
+  local rec xy p
+  case "$mode" in
+    changed)
+      while IFS= read -r -d '' rec; do
+        [[ -n "$rec" ]] || continue
+        xy="${rec:0:2}"
+        p="${rec:3}"
+        if [[ "${xy:0:1}" == "R" || "${xy:0:1}" == "C" ]]; then
+          IFS= read -r -d '' _ || true
+        fi
+        candidates+=("$p")
+      done < <(git -C "$repo_root" status --porcelain=v1 -z -uall)
+      ;;
+    staged)
+      while IFS= read -r -d '' rec; do
+        [[ -n "$rec" ]] && candidates+=("$rec")
+      done < <(git -C "$repo_root" diff --cached --name-only -z)
+      ;;
+    unstaged)
+      while IFS= read -r -d '' rec; do
+        [[ -n "$rec" ]] && candidates+=("$rec")
+      done < <(git -C "$repo_root" diff --name-only -z)
+      ;;
+    all)
+      while IFS= read -r -d '' rec; do
+        [[ -n "$rec" ]] && candidates+=("$rec")
+      done < <(git -C "$repo_root" ls-files -z --cached --others --exclude-standard)
+      ;;
+  esac
+  ((${#candidates[@]})) || { note "no matching files"; return 0; }
+  if have fzf; then
+    export AIKYA_REPO_ROOT="$repo_root"
+    local idx=0
+    {
+      for p in "${candidates[@]}"; do
+        escape_display_var "$p"
+        printf '%d\t%s\0' "$idx" "$DISPLAY_ESC"
+        idx=$((idx + 1))
+      done
+    } | { SHELL=/bin/sh fzf --read0 --print0 --multi --delimiter=$'\t' --with-nth=2.. --reverse --height=100% --prompt="$prompt" \
+            --preview='if command -v bat >/dev/null 2>&1; then bat -n --color=always --line-range=:200 -- "$AIKYA_REPO_ROOT"/{2}; else head -n 200 -- "$AIKYA_REPO_ROOT"/{2}; fi' || true; } \
+      | while IFS= read -r -d '' rec; do
+          idx="${rec%%$'\t'*}"
+          if [[ "$idx" =~ ^[0-9]+$ ]] && (( idx < ${#candidates[@]} )); then
+            printf '%s\0' "${candidates[$idx]}"
+          fi
+        done
+  else
+    local i=1
+    for p in "${candidates[@]}"; do
+      escape_display_var "$p"
+      printf '%3d) %s\n' "$i" "$DISPLAY_ESC" >&2
+      i=$((i + 1))
+    done
+    printf '%s (number, blank to cancel): ' "$prompt" >&2
+    local idx=""
+    IFS= read -r idx || return 0
+    [[ "$idx" =~ ^[0-9]+$ ]] && (( idx >= 1 && idx <= ${#candidates[@]} )) || return 0
+    printf '%s\0' "${candidates[$((idx - 1))]}"
+  fi
+}
+
+action_open_nvim() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local -a files=()
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(pick_repo_files "open in nvim ❯ " changed)
+  if ((${#files[@]} == 0)); then
+    while IFS= read -r -d '' f; do
+      files+=("$f")
+    done < <(pick_repo_files "open tracked file in nvim ❯ " all)
+  fi
+  if ((${#files[@]})); then
+    open_in_editor "${files[@]}" || return $?
+    return 99
+  fi
+}
+
+action_stage() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local -a files=()
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(pick_repo_files "stage files ❯ " changed)
+  ((${#files[@]})) || return 0
+  if ! git -C "$repo_root" add -- "${files[@]}"; then
+    note "failed to stage selected file(s)"
+    return 1
+  fi
+  note "staged ${#files[@]} file(s)"
+}
+
+action_unstage() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local -a files=()
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(pick_repo_files "unstage files ❯ " staged)
+  ((${#files[@]})) || return 0
+  if ! git -C "$repo_root" restore --staged -- "${files[@]}"; then
+    note "failed to unstage selected file(s)"
+    return 1
+  fi
+  note "unstaged ${#files[@]} file(s)"
+}
+
+action_switch_branch() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local branch=""
+  if have tv; then
+    branch="$(run_tv_channel git-branch | head -n1)"
+  elif have fzf; then
+    branch="$(git -C "$repo_root" for-each-ref --format='%(refname:short)' refs/heads \
+      | fzf --reverse --height=100% --prompt='switch branch ❯ ' || true)"
+  fi
+  [[ -n "$branch" ]] || return 0
+  if ! git -C "$repo_root" switch -- "$branch"; then
+    note "failed to switch to branch '$branch'"
+    return 1
+  fi
+}
+
+action_discard() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local -a files=()
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(pick_repo_files "discard changes ❯ " unstaged)
+  ((${#files[@]})) || return 0
+  confirm_destructive "Discard unstaged changes to: ${files[*]}" "DISCARD" || return 0
+  if ! git -C "$repo_root" restore -- "${files[@]}"; then
+    note "failed to discard changes in selected file(s)"
+    return 1
+  fi
+  note "discarded changes in ${#files[@]} file(s)"
+}
+
+action_branch_delete() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local current branch=""
+  current="$(git -C "$repo_root" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  local candidates
+  candidates="$(git -C "$repo_root" for-each-ref --format='%(refname:short)' refs/heads | grep -vxF "$current" || true)"
+  [[ -n "$candidates" ]] || { note "no other local branches to delete"; return 0; }
+  if have fzf; then
+    branch="$(printf '%s\n' "$candidates" | fzf --reverse --height=100% --prompt='delete branch ❯ ' || true)"
+  else
+    printf 'Local branches (excluding %s):\n%s\n' "$current" "$candidates" >&2
+    printf 'Branch to delete: ' >&2
+    IFS= read -r branch || return 0
+  fi
+  [[ -n "$branch" && "$branch" != "$current" ]] || { note "refusing empty or active branch"; return 0; }
+  confirm_destructive "Force-delete local branch '$branch'" "$branch" || return 0
+  if ! git -C "$repo_root" branch -D -- "$branch"; then
+    note "failed to delete branch '$branch'"
+    return 1
+  fi
+}
+
+action_stash_drop() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  local st=""
+  if have tv; then
+    st="$(run_tv_channel git-stash | head -n1)"
+  elif have fzf; then
+    st="$(git -C "$repo_root" stash list --format='%gd %gs' | fzf --reverse --height=100% --prompt='drop stash ❯ ' | awk '{print $1}' || true)"
+  fi
+  [[ -n "$st" ]] || return 0
+  confirm_destructive "Permanently drop stash '$st'" "DROP" || return 0
+  if ! git -C "$repo_root" stash drop -- "$st"; then
+    note "failed to drop stash '$st'"
+    return 1
+  fi
+}
+
+action_reset_hard() {
+  [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
+  confirm_destructive "Hard-reset working tree and index of '$repo_root' to HEAD" "RESET" || return 0
+  if ! git -C "$repo_root" reset --hard HEAD; then
+    note "failed to reset '$repo_root'"
+    return 1
+  fi
+}
+
+run_action() {
+  case "$1" in
+    status)        action_status ;;
+    diff-tv)       action_diff delta ;;
+    diff-delta)    action_diff_pager delta ;;
+    diff-difft)    action_diff_pager difft ;;
+    log)           action_log ;;
+    branches)      action_branches ;;
+    worktrees)     action_worktrees ;;
+    stashes)       action_stashes ;;
+    repos)         action_repos ;;
+    open-nvim)     action_open_nvim ;;
+    stage)         action_stage ;;
+    unstage)       action_unstage ;;
+    switch-branch) action_switch_branch ;;
+    discard)       action_discard ;;
+    branch-delete) action_branch_delete ;;
+    stash-drop)    action_stash_drop ;;
+    reset-hard)    action_reset_hard ;;
+    quit|exit|"")  return 99 ;;
+    *) die "unknown action: $1" ;;
+  esac
+}
+
+menu_entries() {
+  if [[ -z "$repo_root" ]]; then
+    cat <<'EOF'
+repos	Discover local Git repositories and worktrees (tv git-repos)
+quit	Close workbench
+EOF
+    return 0
+  fi
+  cat <<'EOF'
+status	Browse working tree status (tv git-status; Ctrl-f delta/difft, Enter opens nvim)
+diff-tv	Browse changed files with delta & difftastic previews (tv git-diff)
+diff-delta	View full diff with delta side-by-side pager (read-only)
+diff-difft	View full structural AST diff with difftastic (read-only)
+log	Browse commit history with delta/difft previews (tv git-log)
+branches	Browse branches and commit graphs (tv git-branch, read-only)
+worktrees	Browse main & linked worktrees (tv git-worktree)
+stashes	Browse stash entries with delta/difft previews (tv git-stash)
+repos	Discover local Git repositories & worktrees (tv git-repos)
+open-nvim	Open selected file(s) in managed Neovim
+stage	Stage selected file(s) (git add)
+unstage	Unstage selected file(s) (git restore --staged)
+switch-branch	Switch local branch (git switch)
+discard	[confirm: type DISCARD] Discard unstaged file changes
+branch-delete	[confirm: type branch] Delete a local branch (-D)
+stash-drop	[confirm: type DROP] Drop a stash entry
+reset-hard	[confirm: type RESET] Hard-reset working tree to HEAD
+quit	Close workbench
+EOF
+}
+
+interactive_loop() {
+  while true; do
+    local header sel=""
+    header="$(repo_banner)"
+    if have fzf; then
+      sel="$(menu_entries | fzf --delimiter='\t' --with-nth=1,2 --reverse --height=100% \
+        --border=rounded --info=inline --cycle \
+        --prompt='git ❯ ' --header="$header" | cut -f1 || true)"
+    else
+      printf '\n%s\n' "$header" >&2
+      local -a keys=()
+      local k d i=1
+      while IFS=$'\t' read -r k d; do
+        keys+=("$k")
+        printf '%2d) %-14s %s\n' "$i" "$k" "$d" >&2
+        i=$((i + 1))
+      done < <(menu_entries)
+      printf 'Select [1-%d, q to quit]: ' "${#keys[@]}" >&2
+      local choice=""
+      IFS= read -r choice || break
+      [[ -z "$choice" || "$choice" == "q" || "$choice" == "Q" ]] && break
+      if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#keys[@]} )); then
+        sel="${keys[$((choice - 1))]}"
+      fi
+    fi
+    [[ -n "$sel" ]] || break
+    local rc=0
+    run_action "$sel" || rc=$?
+    (( rc == 99 )) && break
+  done
+}
+
+# Handle direct CLI modes first.
+case "$action" in
+  cli_status)    cli_status; exit 0 ;;
+  cli_diff)      cli_diff; exit 0 ;;
+  cli_log)       cli_log; exit 0 ;;
+  cli_branches)  cli_branches; exit 0 ;;
+  cli_worktrees) cli_worktrees; exit 0 ;;
+  cli_stashes)   cli_stashes; exit 0 ;;
+  cli_channel)
+    out="$(run_tv_channel "$channel_arg")" || exit $?
+    if [[ -n "$out" && ( "$channel_arg" == "git-status" || "$channel_arg" == "git-diff" ) ]]; then
+      mapfile -t sel <<<"$out"
+      open_in_editor "${sel[@]}"
+    elif [[ -n "$out" ]]; then
+      printf '%s\n' "$out"
+    fi
+    exit 0
+    ;;
+  "")
+    if [[ ! -t 0 || ! -t 1 ]]; then
+      note "needs an interactive terminal (or pass --status/--diff/--log/--worktrees); nothing changed"
+      exit 0
+    fi
+    interactive_loop
+    exit 0
+    ;;
+  *)
+    rc=0
+    run_action "$action" || rc=$?
+    (( rc == 99 )) && exit 0
+    exit "$rc"
+    ;;
+esac

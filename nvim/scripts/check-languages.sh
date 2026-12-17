@@ -4,7 +4,10 @@ set -eu
 config=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
+export XDG_CONFIG_HOME="$fixture/cfg"
 export XDG_STATE_HOME="$fixture/state"
+mkdir -p "$XDG_CONFIG_HOME"
+ln -s -- "$config" "$XDG_CONFIG_HOME/nvim"
 mkdir -p "$fixture/go" "$fixture/python" "$fixture/rust/src" "$fixture/cpp"
 printf 'module example.com/smoke\n\ngo 1.22\n' > "$fixture/go/go.mod"
 printf 'package main\n\n// square returns x multiplied by itself.\nfunc square(x int) int { return x*x }\nfunc main() { _ = square(2) }\n' > "$fixture/go/main.go"

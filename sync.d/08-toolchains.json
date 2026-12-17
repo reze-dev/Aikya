@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "08-toolchains",
+  "description": "Language toolchains, adaptive Zig workspace layout, Television tasks channel, and Fish toolchain coordination",
+  "files": [
+    {
+      "source": "tmux/layouts/zig.conf",
+      "target": ".config/tmux/layouts/zig.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/tasks.toml",
+      "target": ".config/television/cable/tasks.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/conf.d/aikya-toolchains.fish",
+      "target": ".config/fish/conf.d/aikya-toolchains.fish",
+      "mode": "0644"
+    }
+  ]
+}

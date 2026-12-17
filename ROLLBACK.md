@@ -1,65 +1,53 @@
-# Rollback
+# AIKYA Deployment & Rollback Guide
 
-## Deployed Nushell and Starship (UDE-02)
+AIKYA deploys regular files from this repository into `$HOME` and `$XDG_CONFIG_HOME` using `python3 bin/sync` (`sync.d/*.json`). Every `--apply` records an atomic preimage snapshot under `~/.local/state/aikya/backups/<backup_id>/` so changes can be inspected and reverted safely.
 
-Backup ID: `20261206T012320Z-96fa8b21`  
-Backup: `~/.local/state/ude-secondary/backups/20261206T012320Z-96fa8b21/`
-
-Close editors or configuration synchronizers writing these files before rollback. From the project workspace:
+## 1. Preview & Deploy (`bin/sync`)
 
 ```sh
-# Preview: confirms the live files still match what was installed.
-python3 integration/deploy-secondary.py --rollback 20261206T012320Z-96fa8b21
+# Default mode: read-only dry-run (makes zero filesystem changes)
+python3 bin/sync --dry-run
 
-# Restore original Nu and Starship configuration bytes and modes; remove only the installed Nu binary.
-python3 integration/deploy-secondary.py --rollback 20261206T012320Z-96fa8b21 --apply
+# Apply deployment (creates 0700 backup receipt under ~/.local/state/aikya/backups/)
+python3 bin/sync --apply
 ```
 
-If rollback reports a changed file, stop. Keep the backup and merge or copy specific settings manually after inspecting the change. Do not bypass the fingerprint guard. The rollback restores only the two original configs and original absence of `~/.local/bin/nu`. It does not touch history, generated integrations, sessions or services. Fixture rollback was performed and verified; live rollback was previewed, not applied.
+### Preserved Personal & Excluded Paths
+`bin/sync` never modifies, truncates, or deletes:
+- `~/.config/fish/fish_variables`, `~/.config/fish/user.fish`
+- `~/.gitconfig.local`
+- Built-in `~/.config/superfile/theme/*` (outside `aikya-active.toml` and `tmux-{dark,light}.toml`)
+- `~/.local/share/nvim/` and `~/.local/state/nvim/` runtime data
+- `$NOTES_DIR` or existing `~/Notes` files
+- Legacy `~/.local/state/ude-*` directories
+- Excluded tool paths (`~/.config/nushell/`, `~/.local/bin/nu`, `~/.config/lazygit/`)
 
-## Held core (UDE-01)
+## 2. Roll Back a Deployment
 
-No Kitty, Tmux, Fish, Superfile, or Neovim artifacts from UDE-01 were installed. There is nothing to roll back in the live core configuration; leave the five original Tmux worktree modifications intact. Do not copy the workspace trees wholesale over `~/.config`.
-
-## Deployed core release (UDE-03)
-
-Backup ID: `20261207T175216Z-365b19b9`  
-Backup: `~/.local/state/ude-core/backups/20261207T175216Z-365b19b9/`
-
-The 16-target UDE-03 core release was deployed live ([evidence/core-release-live-deploy.txt](evidence/core-release-live-deploy.txt)) and rollback preview (`--rollback 20261207T175216Z-365b19b9 --dry-run`) passed (`rc=0`). Close editors or configuration synchronizers writing these files before rollback. From the project workspace, with no other config writer active:
+Close active editors or other configuration writers before rolling back. List available backup IDs in `~/.local/state/aikya/backups/`, then preview before applying:
 
 ```sh
-# Preview only; requires the installed files to match the receipt.
-python3 -B integration/core-release/transaction/deploy_core.py --home "$HOME" --rollback 20261207T175216Z-365b19b9 --dry-run
+# 1. Inspect available backups
+ls -1 ~/.local/state/aikya/backups/
 
-# Only after the preview passes, apply the reverse-order restore.
-python3 -B integration/core-release/transaction/deploy_core.py --home "$HOME" --rollback 20261207T175216Z-365b19b9 --apply
+# 2. Preview rollback (verifies receipt and post-install SHA-256 fingerprint guard)
+python3 bin/sync --rollback <backup_id> --dry-run
+
+# 3. Apply rollback only after preview succeeds
+python3 bin/sync --rollback <backup_id> --apply
 ```
 
-On conflict or interruption, retain the receipt and stop; do not force the restore. The transaction restores the original Kitty config, Tmux keymaps and sessionizer bytes and modes and removes only the 13 newly installed allowlisted paths. It does not reload applications, stop sessions, or roll back Nushell/Starship or Neovim.
+### Post-Install Fingerprint Guard
+If a managed file was edited on disk after `bin/sync --apply`, `--rollback` intentionally fails (`exit 1`) rather than overwriting your manual changes. Inspect the diff against `~/.local/state/aikya/backups/<backup_id>/preimages/`, merge what you want to keep, and handle that file manually.
 
-## Deployed Neovim `formatting.lua` Go lint fix
+## 3. Rolling Back Runtime Theme State
 
-Backup: `~/.local/state/ude-nvim/backups/20261207T175216Z/formatting.lua` (`sha256: 8dce168402c432dfd60f8402ea0e7fa74dffb4f6a7c716f0889040d7b1023121`)
-
-To restore the previous live `formatting.lua` (or pull from your Neovim remote repository):
+Switching themes (`theme-switch dark|light`) only updates generated cache files under `~/.cache/aikya/theme/`, `~/.local/state/nvim/base46-theme`, and the 6 `runtime_theme_state` files. To revert to dark mode without touching managed configs:
 
 ```sh
-cp -p ~/.local/state/ude-nvim/backups/20261207T175216Z/formatting.lua ~/.config/nvim/lua/plugins/formatting.lua
+~/.config/tmux/scripts/theme-switch dark
 ```
 
-## Deployed Dashboard & Tmux Passthrough Fix
+## 4. Legacy Pre-Unification Backups
 
-Backup: `~/.local/state/ude-dashboard/backups/20261208T035000Z/`
-
-To restore the previous live `tmux/conf/options.conf` and Neovim dashboard files (`dashboard.lua`, `dashboard_image.lua`, `dashboard_art/`, `compile-dashboard-art.py`):
-
-```sh
-bk="$HOME/.local/state/ude-dashboard/backups/20261208T035000Z"
-cp -a "$bk/tmux/conf/options.conf" "$HOME/.config/tmux/conf/options.conf"
-cp -a "$bk/nvim/lua/core/dashboard.lua" "$HOME/.config/nvim/lua/core/dashboard.lua"
-cp -a "$bk/nvim/lua/core/dashboard_image.lua" "$HOME/.config/nvim/lua/core/dashboard_image.lua"
-cp -a "$bk/nvim/scripts/compile-dashboard-art.py" "$HOME/.config/nvim/scripts/compile-dashboard-art.py"
-rm -rf "$HOME/.config/nvim/lua/core/dashboard_art"
-cp -a "$bk/nvim/lua/core/dashboard_art" "$HOME/.config/nvim/lua/core/dashboard_art"
-```
+Pre-unification backup directories under `~/.local/state/ude-{core,dashboard,nvim,secondary}/` are preserved untouched by `bin/sync` for manual reference if needed.

@@ -114,7 +114,7 @@ if status is-interactive
         direnv hook fish | source
     end
 
-    # ━━ 06 / Fuzzy search ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ━━ 06 / Fuzzy search & Television ━━━━━━━━━━━━━━━━━━━━━━━━
     if command -q fzf
         set -gx FZF_DEFAULT_OPTS (string join ' ' -- \
             '--height=65%' '--layout=reverse' '--border=rounded' \
@@ -127,11 +127,10 @@ if status is-interactive
             '--color=border:#403d52,gutter:#191724')
         if command -q fd
             set -gx FZF_DEFAULT_COMMAND 'fd --type f --hidden --strip-cwd-prefix --exclude .git'
-            set -gx FZF_CTRL_T_COMMAND "$FZF_DEFAULT_COMMAND"
             set -gx FZF_ALT_C_COMMAND 'fd --type d --hidden --exclude .git'
-        end
-        if command -q bat
-            set -gx FZF_CTRL_T_OPTS "--preview 'bat --color=always --style=numbers --line-range=:300 -- {}' --preview-window=right,55%,border-rounded"
+            if not command -q tv
+                set -gx FZF_CTRL_T_COMMAND "$FZF_DEFAULT_COMMAND"
+            end
         end
         if command -q eza
             set -gx FZF_ALT_C_OPTS "--preview 'eza --tree --level=2 --color=always --icons=always -- {}' --preview-window=right,55%,border-rounded"
@@ -142,6 +141,9 @@ if status is-interactive
             set -lx FZF_CTRL_T_COMMAND ''
             fzf --fish | source
         else
+            if command -q bat
+                set -gx FZF_CTRL_T_OPTS "--preview 'bat --color=always --style=numbers --line-range=:300 -- {}' --preview-window=right,55%,border-rounded"
+            end
             fzf --fish | source
         end
     end
@@ -149,6 +151,9 @@ if status is-interactive
         tv init fish | source
         alias tvf 'tv files'
         alias tvd 'tv dirs'
+        alias tvp 'tv projects'
+        alias tvz 'tv zoxide'
+        alias tvc 'tv code'
     end
 
     # ━━ 07 / Superfile ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -171,9 +176,17 @@ if status is-interactive
             if test -n "$lastdir_file"; and test -f "$lastdir_file"
                 set -l after (command stat -c %Y -- "$lastdir_file" 2>/dev/null)
                 if test -n "$after"; and test "$after" != "$before"
-                    set -l newdir (command "$__fish_config_dir/../tmux/scripts/spf-cd" "$lastdir_file" 2>/dev/null | string collect)
-                    if test -n "$newdir"; and test -d "$newdir"
-                        cd -- "$newdir"
+                    set -l spf_cd "$__fish_config_dir/../tmux/scripts/spf-cd"
+                    if not test -x "$spf_cd"; and set -q TMUX_CONF; and test -x "$TMUX_CONF/scripts/spf-cd"
+                        set spf_cd "$TMUX_CONF/scripts/spf-cd"
+                    else if not test -x "$spf_cd"; and test -x "$HOME/.config/tmux/scripts/spf-cd"
+                        set spf_cd "$HOME/.config/tmux/scripts/spf-cd"
+                    end
+                    if test -x "$spf_cd"
+                        set -l newdir (command "$spf_cd" "$lastdir_file" 2>/dev/null | string collect)
+                        if test -n "$newdir"; and test -d "$newdir"
+                            cd -- "$newdir"
+                        end
                     end
                 end
             end
@@ -338,10 +351,6 @@ if status is-interactive
     end
 
     # ━━ 10 / Terminal interfaces ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    if command -q lazygit
-        alias gitui lazygit
-        alias lgit lazygit
-    end
     if command -q lazydocker
         alias dockerui lazydocker
         alias ldocker lazydocker
@@ -367,14 +376,6 @@ if status is-interactive
         alias tml 'tmux list-sessions'
         alias tma 'tmux attach -t'
         alias tmn 'tmux new-session -s'
-    end
-    # TUIOS — tiling terminal workspace and persistent sessions.
-    if command -q tuios
-        alias tui tuios
-        alias tuil 'tuios ls'
-        alias tuia 'tuios attach'
-        alias tuin 'tuios new'
-        alias tuic 'tuios config edit'
     end
 
     # ━━ 11 / Fedora & system administration ━━━━━━━━━━━━━━━━━━
@@ -1014,9 +1015,6 @@ if status is-interactive
         if command -q spf
             bind -M $mode \co 'spf; commandline -f repaint'
         end
-        if command -q lazygit
-            bind -M $mode \cg 'lazygit; commandline -f repaint'
-        end
         bind -M $mode \cx\ce edit_command_buffer
         bind -M $mode \cl 'clear; commandline -f repaint'
     end
@@ -1028,6 +1026,3 @@ if test -r "$__fish_config_dir/user.fish"
     source "$__fish_config_dir/user.fish"
 end
 # ╰────────────────────────── λ EOF ─────────────────────────────╯
-
-# Added by Antigravity CLI installer
-set -gx PATH "/home/asuna/.local/bin" $PATH

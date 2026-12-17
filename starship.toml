@@ -152,8 +152,7 @@ symbol = "󰙨 "
 format = "[$symbol$version]($style) "
 style = "bold foam"
 
-# Shared with nushell/config.nu. Modules above use these signal colors instead
-# of Starship's generic named palette, so both shells read as one theme.
+# Rosé Pine semantic palettes (synced with tmux/themes/palette.conf)
 [palettes.rose_pine]
 base = "#191724"
 surface = "#1f1d2e"
@@ -170,3 +169,20 @@ iris = "#c4a7e7"
 highlight_low = "#21202e"
 highlight_med = "#403d52"
 highlight_high = "#524f67"
+
+[palettes.rose_pine_dawn]
+base = "#faf4ed"
+surface = "#fffaf3"
+overlay = "#f2e9e1"
+muted = "#9893a5"
+subtle = "#797593"
+text = "#575279"
+love = "#b4637a"
+gold = "#ea9d34"
+rose = "#d7827e"
+pine = "#286983"
+foam = "#56949f"
+iris = "#907aa9"
+highlight_low = "#f4ede8"
+highlight_med = "#dfdad9"
+highlight_high = "#cecacd"

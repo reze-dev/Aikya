@@ -42,7 +42,7 @@ All 45 active plugin specifications in `nvim-pack-lock.json` reside across 11 do
 | Module | Plugins and responsibility |
 | --- | --- |
 | `lua/plugins/ui.lua` | `AvengeMedia/base46`, `lualine.nvim` (`evil-lualine`), `akinsho/bufferline.nvim`, `nvim-tree/nvim-web-devicons`, `lukas-reineke/indent-blankline.nvim`, `NvChad/nvim-colorizer.lua`, `folke/which-key.nvim`, `folke/todo-comments.nvim`, `folke/trouble.nvim`. |
-| `lua/plugins/navigation.lua` | `ThePrimeagen/harpoon` (`harpoon2`), `stevearc/oil.nvim`, `folke/snacks.nvim` (`picker`, `dashboard`, `notifier`, `input`, `terminal`, `lazygit`), `folke/flash.nvim`, `christoomey/vim-tmux-navigator`, `folke/persistence.nvim`. |
+| `lua/plugins/navigation.lua` | `ThePrimeagen/harpoon` (`harpoon2`), `stevearc/oil.nvim`, `folke/snacks.nvim` (`picker`, `dashboard`, `notifier`, `input`, `terminal`), `folke/flash.nvim`, `christoomey/vim-tmux-navigator`, `folke/persistence.nvim`. |
 | `lua/plugins/editor.lua` | `windwp/nvim-autopairs`, `echasnovski/mini.surround`, `echasnovski/mini.ai`, `m4xshen/hardtime.nvim` (opt-in motion training, `<leader>uh`), `MunifTanjim/nui.nvim` (Hardtime UI dependency), `tris203/precognition.nvim` (opt-in motion hints, `<leader>up`). |
 | `lua/plugins/treesitter.lua` | `nvim-treesitter`, `nvim-treesitter-textobjects`, `:InstallParsers`. |
 | `lua/plugins/completion.lua` | `saghen/blink.cmp` (LSP, paths, snippets, words from loaded same-filetype buffers in the current project, and command-line completion. Insert suggestions leave the text unchanged until accepted), `rafamadriz/friendly-snippets`. |

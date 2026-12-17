@@ -1,0 +1,10 @@
+[metadata]
+name = "tmux-windows"
+description = "List and preview Tmux windows across sessions"
+
+[source]
+command = "if command -v tmux >/dev/null 2>&1; then tmux list-windows -a -F '#{session_name}:#{window_index}\t#{window_name}\t#{pane_current_path}' 2>/dev/null || true; fi"
+output = '{split:\t:0}'
+
+[preview]
+command = "w='{split:\\t:0}'; if command -v tmux >/dev/null 2>&1; then tmux capture-pane -ep -t \"$w\" 2>/dev/null | tail -n 60 || tmux list-panes -t \"$w\" -F '#{pane_id} #{pane_current_command} #{pane_current_path}' 2>/dev/null; fi"

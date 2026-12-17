@@ -112,7 +112,7 @@ mode_process() {
   pid="$(awk '{print $1}' "$fzf_out")"
   [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   have less && pager='less -R'
-  ps -p "$pid" -o pid=,user=,comm=,%cpu=,%mem=,etime=,args= 2>/dev/null | $pager
+  ps -p "$pid" -o pid=,user=,comm=,%cpu=,etime=,args= 2>/dev/null | $pager
 }
 
 # Extract concrete Host aliases. Inline comments are stripped, Host= is
@@ -126,6 +126,7 @@ ssh_hosts() {
         if (a[i] == "") continue
         if (a[i] ~ /[*?!]/) continue
         if (a[i] ~ /^[-+]/) continue
+        if (a[i] !~ /^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$/) continue
         print a[i]
       }
     }
@@ -166,7 +167,7 @@ mode_config() {
     "$HOME/.config/tmux/tmux.conf"
     "$HOME/.config/fish/config.fish"
     "$HOME/.config/starship.toml"
-    "$HOME/.config/nushell/config.nu"
+    "$HOME/.config/television/config.toml"
     "$HOME/.config/nvim/init.lua"
     "$HOME/.config/superfile/config.toml"
     "$CONF/docs/WORKFLOWS.md"
@@ -184,9 +185,17 @@ mode_config() {
   open_files "${selected[@]}"
 }
 
-# Notes stay strictly opt-in and read-only here. Creating a note atomically is
-# a separate concern; a palette is not allowed to race or follow a symlink.
+# Notes stay strictly opt-in and read-only here. Delegates to notes-picker
+# when present; falls back cleanly to local NOTES_DIR handling otherwise.
 mode_notes() {
+  if [[ -x "$CONF/scripts/notes-picker" ]]; then
+    if [[ -n "$pane" ]]; then
+      PALETTE_PANE="$pane" TMUX_ORIGIN_PANE="$pane" "$CONF/scripts/notes-picker"
+    else
+      "$CONF/scripts/notes-picker"
+    fi
+    return $?
+  fi
   local notes="${NOTES_DIR:-}"
   if [[ -z "$notes" || ! -d "$notes" ]]; then
     note "notes are opt-in: set NOTES_DIR to an existing local vault"

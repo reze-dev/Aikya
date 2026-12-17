@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # integration-test · multi-client attach + nested tmux, isolated sockets.
 set -uo pipefail
+unset TMUX TMUX_PANE TMUX_ORIGIN_PANE TMUX_PLUGIN_MANAGER_PATH
+if [[ -z "${TERM:-}" || "${TERM:-}" == "dumb" ]]; then
+  export TERM="xterm-256color"
+fi
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aikya-int.XXXXXX")"
+mkdir -p "$TMP/tmx" && chmod 700 "$TMP/tmx"
+export TMUX_TMPDIR="$TMP/tmx"
 S="int_$$"; SO="out_$$"; SI="in_$$"
 PASS=0; FAIL=0; PIDS=()
 ok(){ echo "  ✓ $*"; PASS=$((PASS+1)); }
@@ -12,6 +19,7 @@ cleanup(){
   tmux -L "$S" kill-server 2>/dev/null || true
   tmux -L "$SO" kill-server 2>/dev/null || true
   tmux -L "$SI" kill-server 2>/dev/null || true
+  rm -rf "$TMP"
 }
 trap cleanup EXIT
 

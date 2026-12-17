@@ -2,11 +2,13 @@
 # statusline-toggle · switch between full and compact statusline density.
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
-state="${XDG_CACHE_HOME:-$HOME/.cache}/tmux/status-compact"
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tmux"
+mkdir -p "$cache_dir"
+state="$cache_dir/status-compact"
 if [[ -f "$state" ]]; then
   rm -f "$state"
-  tmux set-option -g status-left  "#[align=left] 󰆍 #S #[default]#{?client_prefix,#[fg=#c4a7e7]  PREFIX ,}#{?pane_synchronized,#[fg=#eb6f92]  SYNC ,}#[fg=#6e6a86]#{b:pane_current_path} "
-  tmux set-option -g status-right "#[fg=#6e6a86]#H #{?@git_branch,#[fg=#c4a7e7]  #{@git_branch} ,}#[fg=#908caa] %H:%M "
+  tmux set-option -g status-left  "#[align=left] 󰆍 #S #[default]#{?client_prefix,#[fg=#c4a7e7]  PREFIX ,}#{?pane_synchronized,#[fg=#eb6f92]  SYNC ,}#{?window_zoomed_flag,#[fg=#9ccfd8]  ZOOM ,}#[fg=#6e6a86]#{b:pane_current_path} "
+  tmux set-option -g status-right "#[fg=#6e6a86]#H #[default]#{?@aikya_worktree,#[fg=#9ccfd8] 󰙅 #{@aikya_worktree} ,}#{?@git_branch,#[fg=#c4a7e7]  #{@git_branch} ,}#[fg=#908caa] %H:%M #[default]"
   tmux display-message "statusline: full"
 else
   : >"$state"

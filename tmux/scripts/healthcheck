@@ -9,23 +9,23 @@ f(){ printf '  \033[31m✗\033[0m %s\n' "$*"; fail=$((fail+1)); }
 have(){ command -v "$1" >/dev/null 2>&1; }
 
 echo "tmux workstation health check"
-echo "  tmux: $(tmux -V 2>/dev/null) · server: $(tmux display-message -p '#{version}' 2>/dev/null || echo none)"
+echo "  tmux: $(tmux -V 2>/dev/null || echo missing) · server: $(tmux display-message -p '#{version}' 2>/dev/null || echo none)"
 
 echo "core"
 have tmux && pass "tmux present" || f "tmux missing"
-have fish && pass "fish $(fish --version 2>/dev/null | awk '{print $2}')" || w "fish missing (default-shell will fail)"
-have nvim && pass "nvim present" || w "nvim missing"
+have fish && pass "fish $(fish --version 2>/dev/null | awk '{print $2}')" || w "fish missing (tmux falls back to bash/sh)"
+have nvim && pass "nvim present" || w "nvim missing (optional on minimal hosts)"
 have git  && pass "git present"  || w "git missing"
 
 echo "sessionizer deps"
-have fzf && pass "fzf" || f "fzf missing (sessionizer needs it)"
-have fd  && pass "fd"  || w "fd missing (project discovery degraded)"
+have fzf && pass "fzf" || w "fzf missing (interactive picker unavailable; --list and direct paths work)"
+have fd  && pass "fd"  || w "fd missing (project discovery falls back to find)"
 
 echo "clipboard"
 if have wl-copy; then pass "wl-copy (Wayland)"; elif have xsel; then pass "xsel (X11)"; else w "no clipboard provider (OSC52 only)"; fi
 
 echo "optional TUIs"
-for t in lazygit btop spf k9s glow bat eza zoxide tv fastfetch dust lazydocker; do
+for t in btop spf k9s glow bat eza zoxide tv fastfetch dust lazydocker; do
   have "$t" && pass "$t" || true
 done
 

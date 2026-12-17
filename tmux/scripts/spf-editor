@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# spf-editor · handle file (`e`) and directory (`E`) selections from Superfile.
+#
+# File selection (! -d "$1"):
+#   Invokes `editor --focus [--pane "$pane"] -- "$@"` WITHOUT --create: a file
+#   selection may reuse a verified per-session Neovim or fall back to local
+#   `nvim -- "$@"`, but must never create a managed window.
+#
+# Directory selection (-d "$1"):
+#   Inside Tmux (validated origin pane -> session_id): prompts cleanly via fzf
+#   (with TTY/stdin numbered read fallback when fzf is absent) for 3 choices:
+#     1. current workspace -> tmux new-window -t "${session_id}:" -c "$dir"
+#     2. new workspace     -> "$CONF/scripts/sessionizer" "$dir"
+#     3. cancel            -> exit 0
+#   Outside Tmux: exec nvim -- "$dir" (Oil).
+set -euo pipefail
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+
+die() { printf 'spf-editor: %s\n' "$*" >&2; exit 2; }
+fail() { printf 'spf-editor: %s\n' "$*" >&2; exit 1; }
+
+pane="${SUPERFILE_ORIGIN_PANE:-${TMUX_ORIGIN_PANE:-}}"
+if [[ -n "${TMUX:-}" ]]; then
+  [[ "$pane" =~ ^%[0-9]+$ ]] || die "explicit origin pane is required"
+elif [[ -n "$pane" ]]; then
+  die "origin pane requires tmux client context (TMUX is unset)"
+fi
+(($# >= 1)) || die "no selected path supplied"
+
+# --- Directory selection (`spf` `E` / open_current_directory_with_editor) ---
+if [[ -d "$1" ]]; then
+  dir="$1"
+  if IFS= read -r -d '' resolved < <(realpath -ez -- "$dir" 2>/dev/null); then
+    dir="$resolved"
+  elif resolved="$(realpath -e -- "$dir" 2>/dev/null)"; then
+    dir="$resolved"
+  fi
+
+  if [[ -z "${TMUX:-}" ]]; then
+    command -v nvim >/dev/null 2>&1 || fail "nvim is unavailable"
+    exec nvim -- "$dir"
+  fi
+
+  session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
+  [[ -n "$session_id" ]] || fail "origin pane not found: $pane"
+
+  choice=""
+  if command -v fzf >/dev/null 2>&1 && [[ "${SPF_EDITOR_NO_FZF:-0}" != "1" ]]; then
+    choice="$(printf 'current workspace\nnew workspace\ncancel\n' \
+      | fzf --height=40% --reverse --border=rounded --no-multi \
+            --prompt="open dir (${dir##*/}) ❯ " || true)"
+  else
+    printf 'Open directory: %s\n' "$dir" >&2
+    printf '  1) current workspace (new tmux window)\n' >&2
+    printf '  2) new workspace (sessionizer)\n' >&2
+    printf '  3) cancel\n' >&2
+    printf 'Choice [1-3]: ' >&2
+    reply=""
+    if [[ -t 0 ]]; then
+      IFS= read -r reply || reply=""
+    elif [[ "$(readlink /proc/self/fd/0 2>/dev/null || true)" == "/dev/null" && -r /dev/tty ]]; then
+      IFS= read -r reply </dev/tty || reply=""
+    else
+      IFS= read -r reply || reply=""
+    fi
+    case "$reply" in
+      1|"current workspace") choice="current workspace" ;;
+      2|"new workspace")     choice="new workspace" ;;
+      *)                     choice="cancel" ;;
+    esac
+  fi
+
+  case "$choice" in
+    "current workspace")
+      tmux new-window -t "${session_id}:" -c "$dir"
+      exit 0
+      ;;
+    "new workspace")
+      [[ -x "$CONF/scripts/sessionizer" ]] || fail "sessionizer helper is missing or not executable"
+      exec "$CONF/scripts/sessionizer" "$dir"
+      ;;
+    "cancel"|"")
+      exit 0
+      ;;
+    *)
+      exit 0
+      ;;
+  esac
+fi
+
+# --- File selection (`spf` `e` / open_file_with_editor) --------------------
+helper="$CONF/scripts/editor"
+if [[ -x "$helper" ]]; then
+  if [[ -n "$pane" ]]; then
+    exec "$helper" --focus --pane "$pane" -- "$@"
+  fi
+  exec "$helper" --focus -- "$@"
+fi
+
+command -v nvim >/dev/null 2>&1 || fail "editor helper and nvim are unavailable"
+exec nvim -- "$@"

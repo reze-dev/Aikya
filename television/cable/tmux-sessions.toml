@@ -1,0 +1,9 @@
+[metadata]
+name = "tmux-sessions"
+description = "List and preview active Tmux sessions"
+
+[source]
+command = "if command -v tmux >/dev/null 2>&1; then tmux list-sessions -F '#{session_name}' 2>/dev/null || true; fi"
+
+[preview]
+command = "if command -v tmux >/dev/null 2>&1; then tmux list-windows -t '={}' -F '#{window_index}: #{window_name} (#{window_panes} panes)  #{pane_current_path}' 2>/dev/null || echo 'session unavailable'; fi"

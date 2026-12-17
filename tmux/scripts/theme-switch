@@ -1,21 +1,131 @@
 #!/usr/bin/env bash
-# theme-switch · apply dark/light without restarting the server.
-# Persists selection to themes/active.theme and regenerates app themes
-# when a generator is available. Never kills running apps.
+# theme-switch · synchronously apply dark (rosepine) / light (rosepine-dawn)
+# across Kitty, Tmux, Neovim (state + live RPC), Fish/Fzf/Starship/Bat/Git/Glow,
+# Television, Superfile, Btop, and K9s without killing sessions or breaking
+# `sync --dry-run` drift invariance.
 set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ ! -d "$CONF/scripts" && -d "$(dirname -- "$SCRIPT_DIR")/scripts" ]]; then
+  CONF="$(dirname -- "$SCRIPT_DIR")"
+fi
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." 2>/dev/null && pwd || true)"
+
 variant="${1:-}"
 case "$variant" in
-  dark|light) ;;
-  *) echo "usage: theme-switch [dark|light]" >&2; exit 2;;
+  dark)  b46="rosepine" ;;
+  light) b46="rosepine-dawn" ;;
+  *) echo "usage: theme-switch [dark|light]" >&2; exit 2 ;;
 esac
 
-tmux source-file "$CONF/themes/$variant.conf" 2>/dev/null || true
-printf '%s\n' "source-file -q $CONF/themes/$variant.conf" >"$CONF/themes/active.theme"
+cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+cache_home="${XDG_CACHE_HOME:-$HOME/.cache}/aikya/theme"
+state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 
-# Regenerate downstream app themes if a generator exists (non-blocking).
-if [[ -x "$CONF/scripts/theme-gen" ]]; then
-  "$CONF/scripts/theme-gen" "$variant" >/dev/null 2>&1 || true
+write_atomic() {
+  local dest="$1" mode="${2:-0644}" tmp
+  [[ ! -L "$dest" ]] || { echo "theme-switch: refusing symlink target: $dest" >&2; return 1; }
+  mkdir -p -- "$(dirname -- "$dest")"
+  tmp="$(mktemp "${dest}.tmp.XXXXXX")" || return 1
+  if ! cat >"$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  chmod "$mode" -- "$tmp"
+  mv -f -- "$tmp" "$dest"
+}
+
+# 1. Generate deterministic cache adapters under $XDG_CACHE_HOME/aikya/theme/
+theme_gen="$CONF/scripts/theme-gen"
+[[ -x "$theme_gen" ]] || theme_gen="$SCRIPT_DIR/theme-gen"
+if [[ -x "$theme_gen" ]]; then
+  "$theme_gen" "$variant" >/dev/null
 fi
-tmux display-message "theme: $variant"
+
+# 2. Tmux: update runtime_theme_state active.theme and reload active server
+printf 'source-file -q "%s/themes/%s.conf"\n' "$CONF" "$variant" \
+  | write_atomic "$CONF/themes/active.theme" 0644
+if [[ -n "${TMUX:-}" ]] || tmux list-sessions >/dev/null 2>&1; then
+  if [[ -r "$CONF/themes/$variant.conf" ]]; then
+    tmux source-file "$CONF/themes/$variant.conf" 2>/dev/null || true
+  fi
+fi
+
+# 3. Kitty: update runtime_theme_state active-theme.conf and send SIGUSR1
+kitty_src=""
+if [[ -r "$cfg_home/kitty/rosepine-$variant.conf" ]]; then
+  kitty_src="$cfg_home/kitty/rosepine-$variant.conf"
+elif [[ -n "$REPO_ROOT" && -r "$REPO_ROOT/kitty/rosepine-$variant.conf" ]]; then
+  kitty_src="$REPO_ROOT/kitty/rosepine-$variant.conf"
+fi
+if [[ -n "$kitty_src" ]]; then
+  write_atomic "$cfg_home/kitty/active-theme.conf" 0644 <"$kitty_src"
+fi
+if command -v pkill >/dev/null 2>&1; then
+  pkill -USR1 -u "$(id -u)" -x kitty >/dev/null 2>&1 || true
+fi
+
+# 4. Television, Superfile, Btop, K9s runtime_theme_state adapters
+if [[ -r "$cache_home/television-theme.toml" ]]; then
+  write_atomic "$cfg_home/television/themes/aikya-active.toml" 0644 <"$cache_home/television-theme.toml"
+fi
+if [[ -r "$cache_home/superfile-theme.toml" ]]; then
+  write_atomic "$cfg_home/superfile/theme/aikya-active.toml" 0644 <"$cache_home/superfile-theme.toml"
+fi
+if [[ -r "$cache_home/btop.theme" ]]; then
+  write_atomic "$cfg_home/btop/themes/aikya-active.theme" 0644 <"$cache_home/btop.theme"
+fi
+if [[ -r "$cache_home/k9s-skin.yaml" ]]; then
+  write_atomic "$cfg_home/k9s/skins/aikya-active.yaml" 0644 <"$cache_home/k9s-skin.yaml"
+fi
+
+# Marker-guarded k9s/config.yaml (never clobbers unmanaged user config)
+k9s_cfg="$cfg_home/k9s/config.yaml"
+k9s_marker="# managed by aikya"
+k9s_legacy="# managed by tmux theme-gen"
+k9s_first=""
+if [[ -f "$k9s_cfg" && ! -L "$k9s_cfg" ]]; then
+  IFS= read -r k9s_first <"$k9s_cfg" || true
+fi
+if [[ ! -L "$k9s_cfg" ]] && [[ ! -f "$k9s_cfg" || "$k9s_first" == "$k9s_marker" || "$k9s_first" == "$k9s_legacy" ]]; then
+  write_atomic "$k9s_cfg" 0644 <<EOF
+$k9s_marker
+k9s:
+  ui:
+    skin: aikya-active
+EOF
+fi
+
+# 5. Neovim: persist base46-theme state & synchronously RPC active managed sockets
+printf '%s\n' "$b46" | write_atomic "$state_home/nvim/base46-theme" 0644
+
+if [[ -r "$CONF/scripts/_integration.sh" ]]; then
+  # shellcheck source=/dev/null
+  . "$CONF/scripts/_integration.sh"
+elif [[ -r "$SCRIPT_DIR/_integration.sh" ]]; then
+  # shellcheck source=/dev/null
+  . "$SCRIPT_DIR/_integration.sh"
+fi
+
+if declare -F integration_runtime_root >/dev/null 2>&1 && command -v nvim >/dev/null 2>&1; then
+  runtime_root="$(integration_runtime_root 2>/dev/null || true)"
+  probe_bin="$CONF/scripts/probe-pid"
+  [[ -x "$probe_bin" ]] || probe_bin="$SCRIPT_DIR/probe-pid"
+  rpc_lua="$CONF/scripts/theme-rpc.lua"
+  [[ -r "$rpc_lua" ]] || rpc_lua="$SCRIPT_DIR/theme-rpc.lua"
+  if [[ -n "$runtime_root" && -d "$runtime_root/ed" && -x "$probe_bin" && -r "$rpc_lua" ]]; then
+    shopt -s nullglob
+    for sock in "$runtime_root"/ed/*/nvim-managed-*.sock; do
+      [[ -S "$sock" && ! -L "$sock" ]] || continue
+      "$probe_bin" "$sock" 3 >/dev/null 2>&1 || continue
+      timeout 3 nvim --headless -u NONE -i NONE -l "$rpc_lua" "$sock" "$b46" </dev/null >/dev/null 2>&1 || true
+    done
+    shopt -u nullglob
+  fi
+fi
+
+if [[ -n "${TMUX:-}" ]] || tmux list-sessions >/dev/null 2>&1; then
+  tmux display-message "theme: $variant" 2>/dev/null || true
+fi
 exit 0

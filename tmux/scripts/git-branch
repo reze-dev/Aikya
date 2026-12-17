@@ -1,31 +1,112 @@
 #!/usr/bin/env bash
-# git-branch · cache the active pane's git branch into @git_branch.
+# git-branch · cache the active pane's git branch & worktree identity into
+# @aikya_repo, @aikya_worktree, and @git_branch.
 # Bounded, quiet, never fails loudly. Invoked by hooks (low frequency).
 set -uo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
-target="${1:-}"
 
-# Resolve pane current path (arg = "pane" id, or current active pane).
-if [[ -n "$target" && "$target" != "--set" ]]; then
-  path="$(tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null)"
-else
-  path="$(tmux display-message -p '#{pane_current_path}' 2>/dev/null)"
+if [[ "${1:-}" == "--set" ]]; then
+  shift
 fi
-[[ -n "$path" ]] || exit 0
+target="${1:-}"
+explicit_target=0
+
+if [[ -n "$target" ]]; then
+  explicit_target=1
+  info="$(tmux display-message -p -t "$target" '#{pane_current_path}	#{session_id}	#{window_id}' 2>/dev/null || true)"
+else
+  info="$(tmux display-message -p '#{pane_current_path}	#{session_id}	#{window_id}' 2>/dev/null || true)"
+fi
+
+IFS=$'\t' read -r path session_id window_id <<<"$info"
+[[ -n "$path" && -d "$path" ]] || exit 0
 
 branch=""
+repo=""
+worktree=""
+
 if command -v git >/dev/null 2>&1 && git -C "$path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   branch="$(timeout 0.3 git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null \
-            || timeout 0.3 git -C "$path" rev-parse --short HEAD 2>/dev/null)"
-fi
+            || timeout 0.3 git -C "$path" rev-parse --short HEAD 2>/dev/null || true)"
+  git_dir_raw="$(timeout 0.3 git -C "$path" rev-parse --git-dir 2>/dev/null || true)"
+  common_dir_raw="$(timeout 0.3 git -C "$path" rev-parse --git-common-dir 2>/dev/null || true)"
+  toplevel_raw="$(timeout 0.3 git -C "$path" rev-parse --show-toplevel 2>/dev/null || true)"
 
-# Only write when changed to avoid needless status redraws.
-current="$(tmux show-options -gqv @git_branch 2>/dev/null)"
-if [[ "$current" != "$branch" ]]; then
-  if [[ -n "$branch" ]]; then
-    tmux set-option -g @git_branch "$branch"
-  else
-    tmux set-option -gu @git_branch
+  canon_git=""
+  canon_common=""
+  canon_top=""
+  if [[ -n "$git_dir_raw" ]]; then
+    canon_git="$(cd "$path" && realpath -e -- "$git_dir_raw" 2>/dev/null || true)"
+  fi
+  if [[ -n "$common_dir_raw" ]]; then
+    canon_common="$(cd "$path" && realpath -e -- "$common_dir_raw" 2>/dev/null || true)"
+  fi
+  if [[ -n "$toplevel_raw" ]]; then
+    canon_top="$(cd "$path" && realpath -e -- "$toplevel_raw" 2>/dev/null || true)"
+  fi
+
+  if [[ -n "$canon_common" ]]; then
+    if [[ "$(basename "$canon_common")" == ".git" ]]; then
+      repo="$(basename "$(dirname "$canon_common")")"
+    else
+      repo="$(basename "$canon_common")"
+    fi
+  elif [[ -n "$canon_top" ]]; then
+    repo="$(basename "$canon_top")"
+  fi
+
+  if [[ -n "$canon_git" && -n "$canon_common" && "$canon_git" != "$canon_common" ]]; then
+    worktree="$(basename "$canon_git")"
+    [[ -n "$worktree" ]] || worktree="$(basename "$canon_top")"
   fi
 fi
+
+set_scoped_opt() {
+  local scope="$1" target_id="$2" opt="$3" val="$4" cur=""
+  case "$scope" in
+    session)
+      cur="$(tmux show-options -t "$target_id" -qv "$opt" 2>/dev/null || true)"
+      if [[ "$cur" != "$val" ]]; then
+        tmux set-option -t "$target_id" "$opt" "$val" 2>/dev/null || true
+      fi
+      ;;
+    window)
+      cur="$(tmux show-options -w -t "$target_id" -qv "$opt" 2>/dev/null || true)"
+      if [[ "$cur" != "$val" ]]; then
+        tmux set-option -w -t "$target_id" "$opt" "$val" 2>/dev/null || true
+      fi
+      ;;
+    global)
+      cur="$(tmux show-options -gqv "$opt" 2>/dev/null || true)"
+      if [[ "$cur" != "$val" ]]; then
+        if [[ -n "$val" ]]; then
+          tmux set-option -g "$opt" "$val" 2>/dev/null || true
+        else
+          tmux set-option -gu "$opt" 2>/dev/null || true
+        fi
+      fi
+      ;;
+  esac
+}
+
+if [[ -n "$session_id" ]]; then
+  set_scoped_opt session "$session_id" @aikya_repo "$repo"
+  set_scoped_opt session "$session_id" @aikya_worktree "$worktree"
+  set_scoped_opt session "$session_id" @git_branch "$branch"
+fi
+
+if [[ -n "$window_id" ]]; then
+  set_scoped_opt window "$window_id" @aikya_repo "$repo"
+  set_scoped_opt window "$window_id" @aikya_worktree "$worktree"
+  set_scoped_opt window "$window_id" @git_branch "$branch"
+fi
+
+# Update global options only when invoked for the active pane/session.
+active_session="$(tmux display-message -p '#{session_id}' 2>/dev/null || true)"
+if (( explicit_target == 0 )) || [[ -n "$session_id" && "$session_id" == "$active_session" ]]; then
+  set_scoped_opt global "" @aikya_repo "$repo"
+  set_scoped_opt global "" @aikya_worktree "$worktree"
+  set_scoped_opt global "" @git_branch "$branch"
+fi
+
 exit 0

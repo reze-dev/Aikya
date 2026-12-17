@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "07-notes-docs",
+  "description": "Obsidian vault launcher, glow Markdown reader, tealdeer cheatsheets, Television notes/docs/tldr channels, and Prefix N notes picker",
+  "files": [
+    {
+      "source": "glow/glow.yml",
+      "target": ".config/glow/glow.yml",
+      "mode": "0644"
+    },
+    {
+      "source": "tealdeer/config.toml",
+      "target": ".config/tealdeer/config.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/notes.toml",
+      "target": ".config/television/cable/notes.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/docs.toml",
+      "target": ".config/television/cable/docs.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/tldr.toml",
+      "target": ".config/television/cable/tldr.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/notes-picker",
+      "target": ".config/tmux/scripts/notes-picker",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/conf/keymaps-notes.conf",
+      "target": ".config/tmux/conf/keymaps-notes.conf",
+      "mode": "0644"
+    },
+    {
+      "source": "fish/functions/obsidian.fish",
+      "target": ".config/fish/functions/obsidian.fish",
+      "mode": "0644"
+    }
+  ]
+}

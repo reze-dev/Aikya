@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""AIKYA keybinding registry validator, reference generator, and config verifier."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+import tomllib
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+
+VALID_LAYERS = frozenset(
+    {"kitty", "tmux", "fish", "fzf", "television", "neovim", "superfile"}
+)
+VALID_CROSS_LAYER = frozenset({"exclusive", "pass_through", "tmux_intercepted"})
+LAYER_APP_ALIASES = {
+    "neovim": {"nvim", "vim", "view"},
+    "television": {"tv", "television"},
+    "fzf": {"fzf"},
+    "fish": {"fish"},
+    "superfile": {"spf", "superfile"},
+}
+
+SPECIAL_KEY_MAP = {
+    "space": "Space",
+    "spc": "Space",
+    "esc": "Esc",
+    "escape": "Esc",
+    "enter": "Enter",
+    "return": "Enter",
+    "cr": "Enter",
+    "tab": "Tab",
+    "backtab": "S-Tab",
+    "bs": "Backspace",
+    "backspace": "Backspace",
+    "del": "Delete",
+    "delete": "Delete",
+    "left": "Left",
+    "right": "Right",
+    "up": "Up",
+    "down": "Down",
+    "home": "Home",
+    "end": "End",
+    "pageup": "PageUp",
+    "pgup": "PageUp",
+    "pagedown": "PageDown",
+    "pgdown": "PageDown",
+    "leader": "<Leader>",
+}
+
+MOD_ALIAS = {
+    "c": "C",
+    "ctrl": "C",
+    "control": "C",
+    "m": "M",
+    "meta": "M",
+    "alt": "M",
+    "a": "M",
+    "opt": "M",
+    "s": "S",
+    "shift": "S",
+}
+
+
+@dataclass(frozen=True)
+class Binding:
+    index: int
+    layer: str
+    scope: str
+    raw_key: str
+    seq: tuple[str, ...]
+    action: str
+    source: str
+    cross_layer: str
+    workaround: str
+    pass_through_apps: tuple[str, ...]
+
+
+def normalize_single_chord(token: str) -> str:
+    """Normalize a single key chord into canonical form like C-S-F10, M-c, <Leader>."""
+    t = token.strip()
+    if not t:
+        return ""
+    if t.startswith("<") and t.endswith(">") and len(t) > 2:
+        inner = t[1:-1]
+        if inner.lower() == "leader":
+            return "<Leader>"
+        t = inner
+
+    # Fish escape notation: \cx, \co, \cl, \cg, \e...
+    if len(t) == 3 and t.startswith("\\c"):
+        return f"C-{t[2].lower()}"
+    if len(t) == 2 and t.startswith("\\e"):
+        return f"M-{t[1].lower()}"
+
+    if t.lower().startswith("kitty_mod+"):
+        t = "ctrl+shift+" + t[len("kitty_mod+") :]
+
+    # Split modifiers by + or - (preserving trailing + or - as the key itself)
+    mods: list[str] = []
+    key_part = t
+    if "+" in t or ("-" in t and len(t) > 1):
+        sep = "+" if "+" in t else "-"
+        parts = t.split(sep)
+        # Handle trailing separator like "C--" or "ctrl++"
+        if len(parts) >= 2 and parts[-1] == "" and parts[-2] == "":
+            key_part = sep
+            parts = parts[:-2]
+        elif len(parts) >= 2:
+            key_part = parts[-1]
+            parts = parts[:-1]
+        else:
+            parts = []
+
+        valid_mods = True
+        parsed_mods: list[str] = []
+        for p in parts:
+            m = MOD_ALIAS.get(p.lower())
+            if m is None:
+                valid_mods = False
+                break
+            if m not in parsed_mods:
+                parsed_mods.append(m)
+        if valid_mods and parsed_mods:
+            mods = parsed_mods
+        else:
+            key_part = t
+
+    low = key_part.lower()
+    if low in SPECIAL_KEY_MAP:
+        norm_key = SPECIAL_KEY_MAP[low]
+        if norm_key == "S-Tab":
+            if "S" not in mods:
+                mods.append("S")
+            norm_key = "Tab"
+    elif re.fullmatch(r"f([1-9]|1[0-2])", low):
+        norm_key = low.upper()
+    elif len(key_part) == 1 and key_part.isalpha():
+        if mods == ["S"]:
+            mods = []
+            norm_key = key_part.upper()
+        elif mods and "S" not in mods:
+            norm_key = key_part.lower()
+        else:
+            norm_key = key_part
+    else:
+        norm_key = key_part
+
+    ordered_mods = [m for m in ("C", "M", "S") if m in mods]
+    if ordered_mods:
+        return "-".join(ordered_mods + [norm_key])
+    return norm_key
+
+
+def tokenize_key_sequence(layer: str, scope: str, raw_key: str) -> tuple[str, ...]:
+    """Parse a keybinding string into a canonical tuple of chords."""
+    s = raw_key.strip()
+    if not s:
+        return ()
+
+    # In tmux prefix table, tolerate optional "Prefix " prefix in key strings.
+    if layer == "tmux" and scope == "prefix":
+        if s.lower().startswith("prefix "):
+            s = s[7:].strip()
+
+    # Expand concatenated Fish escapes like \cx\ce
+    if "\\" in s and " " not in s:
+        fish_tokens = re.findall(r"\\[ce][^\s\\]|[^\s\\]+", s)
+        if fish_tokens:
+            return tuple(normalize_single_chord(tok) for tok in fish_tokens)
+
+    # Expand Neovim <...> and suffix letters like <leader>ff or <Esc><Esc>
+    if layer == "neovim" and " " not in s:
+        tokens: list[str] = []
+        i = 0
+        while i < len(s):
+            if s[i] == "<":
+                end = s.find(">", i + 1)
+                if end != -1:
+                    tokens.append(normalize_single_chord(s[i : end + 1]))
+                    i = end + 1
+                    continue
+            # Check if remaining is a bare chord like C-h
+            if i == 0 and re.match(r"^(?:[CMS]-)+[^-\s]+$", s):
+                tokens.append(normalize_single_chord(s))
+                break
+            tokens.append(normalize_single_chord(s[i]))
+            i += 1
+        return tuple(t for t in tokens if t)
+
+    parts = s.split()
+    chords: list[str] = []
+    for part in parts:
+        # Handle space-separated "<leader>gt" too
+        if layer == "neovim" and part.startswith("<") and not part.endswith(">"):
+            chords.extend(tokenize_key_sequence(layer, scope, part))
+        else:
+            chords.append(normalize_single_chord(part))
+    return tuple(c for c in chords if c)
+
+
+def load_registry(path: Path) -> tuple[dict, list[Binding]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Registry file not found: {path}")
+    with path.open("rb") as fh:
+        data = tomllib.load(fh)
+
+    meta = data.get("meta", {})
+    raw_bindings = data.get("bindings", [])
+    if not isinstance(raw_bindings, list):
+        raise ValueError("Registry 'bindings' must be an array of tables ([[bindings]])")
+
+    bindings: list[Binding] = []
+    for idx, entry in enumerate(raw_bindings, start=1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Binding #{idx} must be a table")
+        layer = str(entry.get("layer", "")).strip()
+        scope = str(entry.get("scope", entry.get("table", entry.get("mode", "")))).strip()
+        raw_key = str(entry.get("key", "")).strip()
+        action = str(entry.get("action", "")).strip()
+        source = str(entry.get("source", "")).strip()
+        cross_layer = str(entry.get("cross_layer", "exclusive")).strip()
+        workaround = str(entry.get("workaround", "")).strip()
+        pt_apps = tuple(str(x).strip() for x in entry.get("pass_through_apps", []))
+
+        if layer not in VALID_LAYERS:
+            raise ValueError(f"Binding #{idx}: invalid layer '{layer}'")
+        if not scope:
+            raise ValueError(f"Binding #{idx} ({layer} {raw_key}): missing scope/table/mode")
+        if not raw_key:
+            raise ValueError(f"Binding #{idx} ({layer}:{scope}): missing key")
+        if not action:
+            raise ValueError(f"Binding #{idx} ({layer}:{scope} {raw_key}): missing action")
+        if cross_layer not in VALID_CROSS_LAYER:
+            raise ValueError(
+                f"Binding #{idx} ({layer}:{scope} {raw_key}): invalid cross_layer '{cross_layer}'"
+            )
+
+        seq = tokenize_key_sequence(layer, scope, raw_key)
+        if not seq:
+            raise ValueError(f"Binding #{idx} ({layer}:{scope} {raw_key}): empty normalized key")
+
+        bindings.append(
+            Binding(
+                index=idx,
+                layer=layer,
+                scope=scope,
+                raw_key=raw_key,
+                seq=seq,
+                action=action,
+                source=source,
+                cross_layer=cross_layer,
+                workaround=workaround,
+                pass_through_apps=pt_apps,
+            )
+        )
+    return meta, bindings
+
+
+def namespace_keys(b: Binding) -> list[str]:
+    """Return all collision namespaces a binding participates in."""
+    if b.layer == "fish":
+        return [f"fish_line_editor:{b.scope}"]
+    if b.layer in {"fzf", "television"} and b.scope == "fish":
+        return ["fish_line_editor:default", "fish_line_editor:insert"]
+    if b.layer == "superfile":
+        if b.scope == "global":
+            return ["superfile:global", "superfile:normal", "superfile:selection"]
+        return [f"superfile:{b.scope}"]
+    return [f"{b.layer}:{b.scope}"]
+
+
+def check_bindings(bindings: list[Binding]) -> list[str]:
+    """Return a list of collision/shadowing error strings (empty iff clean)."""
+    errors: list[str] = []
+
+    # 1. Same-namespace exact collisions & prefix shadowing
+    by_ns: dict[str, list[Binding]] = defaultdict(list)
+    for b in bindings:
+        for ns in namespace_keys(b):
+            by_ns[ns].append(b)
+
+    seen_pairs: set[tuple[int, int, str]] = set()
+    for ns, items in sorted(by_ns.items()):
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i], items[j]
+                pair_key = (min(a.index, b.index), max(a.index, b.index), ns)
+                if pair_key in seen_pairs:
+                    continue
+                if a.seq == b.seq:
+                    seen_pairs.add(pair_key)
+                    errors.append(
+                        f"EXACT COLLISION in {ns}: "
+                        f"[{a.layer}:{a.scope} '{a.raw_key}' ({a.action})] vs "
+                        f"[{b.layer}:{b.scope} '{b.raw_key}' ({b.action})] "
+                        f"(normalized: {' '.join(a.seq)})"
+                    )
+                elif len(a.seq) < len(b.seq) and b.seq[: len(a.seq)] == a.seq:
+                    seen_pairs.add(pair_key)
+                    errors.append(
+                        f"PREFIX SHADOWING in {ns}: "
+                        f"[{a.layer}:{a.scope} '{a.raw_key}' ({a.action})] shadows "
+                        f"[{b.layer}:{b.scope} '{b.raw_key}' ({b.action})]"
+                    )
+                elif len(b.seq) < len(a.seq) and a.seq[: len(b.seq)] == b.seq:
+                    seen_pairs.add(pair_key)
+                    errors.append(
+                        f"PREFIX SHADOWING in {ns}: "
+                        f"[{b.layer}:{b.scope} '{b.raw_key}' ({b.action})] shadows "
+                        f"[{a.layer}:{a.scope} '{a.raw_key}' ({a.action})]"
+                    )
+
+    # 2. Cross-layer interception checks: kitty -> tmux:root -> child layers
+    kitty_items = [b for b in bindings if b.layer == "kitty"]
+    non_kitty = [b for b in bindings if b.layer != "kitty"]
+    for kb in kitty_items:
+        lead = kb.seq[0]
+        for child in non_kitty:
+            if child.seq[0] == lead:
+                errors.append(
+                    f"CROSS-LAYER SHADOWING (kitty captures outer chord): "
+                    f"[kitty:{kb.scope} '{kb.raw_key}'] shadows "
+                    f"[{child.layer}:{child.scope} '{child.raw_key}' ({child.action})]"
+                )
+
+    tmux_root = [b for b in bindings if b.layer == "tmux" and b.scope == "root"]
+    tmux_children = [
+        b
+        for b in bindings
+        if b.layer in {"fish", "fzf", "television", "neovim", "superfile"}
+    ]
+    for tb in tmux_root:
+        if len(tb.seq) != 1:
+            continue
+        lead = tb.seq[0]
+        for child in tmux_children:
+            if child.seq[0] != lead:
+                continue
+
+            # Case A: intentional pass-through via @vim_navigator_pattern
+            if tb.cross_layer == "pass_through" and child.cross_layer == "pass_through":
+                # Fish line editor is not matched by @vim_navigator_pattern.
+                if child.layer == "fish" or (
+                    child.layer in {"fzf", "television"} and child.scope == "fish"
+                ):
+                    errors.append(
+                        f"CROSS-LAYER INVALID PASS-THROUGH: "
+                        f"[tmux:root '{tb.raw_key}'] cannot pass through to Fish line editor "
+                        f"[{child.layer}:{child.scope} '{child.raw_key}']"
+                    )
+                    continue
+                expected_aliases = LAYER_APP_ALIASES.get(child.layer, set())
+                if not tb.pass_through_apps or not (set(tb.pass_through_apps) & expected_aliases):
+                    errors.append(
+                        f"CROSS-LAYER PASS-THROUGH MISSING APP IN PATTERN: "
+                        f"[tmux:root '{tb.raw_key}'] pass_through_apps={list(tb.pass_through_apps)} "
+                        f"does not cover {child.layer}"
+                    )
+                continue
+
+            # Case B: intentional documented interception with explicit workaround
+            if child.cross_layer == "tmux_intercepted" and child.workaround:
+                if tb.cross_layer in {"tmux_intercepted", "pass_through"}:
+                    continue
+
+            errors.append(
+                f"CROSS-LAYER INTERCEPTION: "
+                f"[tmux:root '{tb.raw_key}' ({tb.action})] intercepts "
+                f"[{child.layer}:{child.scope} '{child.raw_key}' ({child.action})] "
+                f"without resolved pass_through or tmux_intercepted+workaround"
+            )
+
+    return errors
+
+
+def render_markdown(meta: dict, bindings: list[Binding]) -> str:
+    lines: list[str] = [
+        "# Keybindings Reference",
+        "",
+        "> Generated from `registry/keybinds.toml` by `scripts/keybinds-check --generate`.",
+        "",
+        f"- **Tmux Prefix:** `{meta.get('tmux_prefix', 'C-Space')}` (secondary: `{meta.get('tmux_prefix2', 'C-b')}`)",
+        f"- **Neovim Leader:** `{meta.get('nvim_leader', 'Space')}`",
+        f"- **Kitty Mod:** `{meta.get('kitty_mod', 'ctrl+shift')}`",
+        "",
+    ]
+
+    layer_titles = [
+        ("kitty", "Kitty"),
+        ("tmux", "Tmux"),
+        ("fish", "Fish"),
+        ("fzf", "Fzf"),
+        ("television", "Television (`tv`)"),
+        ("neovim", "Neovim"),
+        ("superfile", "Superfile (`spf`)"),
+    ]
+    for layer_key, title in layer_titles:
+        layer_items = [b for b in bindings if b.layer == layer_key]
+        if not layer_items:
+            continue
+        lines.append(f"## {title}")
+        lines.append("")
+        lines.append("| Scope / Mode | Key | Action | Source |")
+        lines.append("|---|---|---|---|")
+        for b in layer_items:
+            key_disp = f"`{b.raw_key}`"
+            if b.layer == "tmux" and b.scope == "prefix" and not b.raw_key.startswith("Prefix "):
+                key_disp = f"`Prefix {b.raw_key}`"
+            lines.append(
+                f"| `{b.scope}` | {key_disp} | {b.action.replace('|', '\\|')} | `{b.source}` |"
+            )
+        lines.append("")
+
+    intercepts = [
+        b for b in bindings if b.cross_layer != "exclusive" and (b.workaround or b.pass_through_apps)
+    ]
+    if intercepts:
+        lines.append("## Cross-Layer Routing & Workarounds")
+        lines.append("")
+        lines.append("| Layer / Scope | Key | Policy | Details |")
+        lines.append("|---|---|---|---|")
+        for b in intercepts:
+            detail = b.workaround or (
+                "Passes through to: " + ", ".join(b.pass_through_apps)
+            )
+            lines.append(
+                f"| `{b.layer}:{b.scope}` | `{b.raw_key}` | `{b.cross_layer}` | {detail} |"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def verify_configs(repo_root: Path, bindings: list[Binding]) -> int:
+    """Cross-check registry expectations against existing repository config files."""
+    checks_run = 0
+    pending: list[str] = []
+    drift: list[str] = []
+
+    def read_text(rel: str) -> str | None:
+        p = repo_root / rel
+        if not p.is_file():
+            pending.append(rel)
+            return None
+        return p.read_text(encoding="utf-8", errors="replace")
+
+    kitty_txt = read_text("kitty/kitty.conf")
+    if kitty_txt is not None:
+        checks_run += 1
+        if "kitty_mod+f12" not in kitty_txt:
+            drift.append("kitty/kitty.conf missing kitty_mod+f12 mapping")
+        if "kitty_mod+f10" not in kitty_txt:
+            drift.append("kitty/kitty.conf missing kitty_mod+f10 mapping")
+        f10_lines = [
+            line.strip()
+            for line in kitty_txt.splitlines()
+            if "kitty_mod+f10" in line and not line.lstrip().startswith("#")
+        ]
+        if any("dev --pick" in ln for ln in f10_lines):
+            drift.append(
+                "kitty/kitty.conf: kitty_mod+f10 still launches dev --pick (pending M04 reconciliation to standalone Fish)"
+            )
+
+    tmux_plugins = read_text("tmux/conf/plugins.conf")
+    if tmux_plugins is not None:
+        checks_run += 1
+        if "tv" not in tmux_plugins and "@vim_navigator_pattern" in tmux_plugins:
+            drift.append(
+                "tmux/conf/plugins.conf: @vim_navigator_pattern does not include 'tv' yet (pending M05 reconciliation)"
+            )
+
+    tv_cfg = read_text("television/config.toml")
+    if tv_cfg is not None:
+        checks_run += 1
+        with (repo_root / "television/config.toml").open("rb") as fh:
+            tv_toml = tomllib.load(fh)
+        declared_tv_tui = {
+            normalize_single_chord(k)
+            for k in tv_toml.get("keybindings", {})
+        }
+        for b in bindings:
+            if b.layer == "television" and b.scope == "tui" and b.seq[0] not in declared_tv_tui:
+                drift.append(f"television/config.toml missing declared tui key '{b.raw_key}'")
+
+    spf_hk = read_text("superfile/hotkeys.toml")
+    if spf_hk is not None:
+        checks_run += 1
+        with (repo_root / "superfile/hotkeys.toml").open("rb") as fh:
+            hk_toml = tomllib.load(fh)
+        all_spf_keys = {
+            normalize_single_chord(k)
+            for vals in hk_toml.values()
+            if isinstance(vals, list)
+            for k in vals
+            if k
+        }
+        for b in bindings:
+            if b.layer == "superfile" and b.seq[0] not in all_spf_keys:
+                drift.append(f"superfile/hotkeys.toml missing declared key '{b.raw_key}'")
+
+    for rel in ("tmux/conf/keymaps-git.conf", "tmux/conf/keymaps-notes.conf", "fish/conf.d/aikya-git.fish"):
+        read_text(rel)
+
+    print(f"verify-configs: checked {checks_run} existing config surface(s)")
+    if pending:
+        print("verify-configs: pending reconciliation files (not yet present):")
+        for p in sorted(set(pending)):
+            print(f"  - {p}")
+    if drift:
+        print("verify-configs: config drift notices:", file=sys.stderr)
+        for d in drift:
+            print(f"  - {d}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def parse_args(argv: Iterable[str]) -> argparse.Namespace:
+    repo_default = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(
+        prog="keybinds-check",
+        description="Validate AIKYA keybinding registry and generate reference docs.",
+    )
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=repo_default / "registry" / "keybinds.toml",
+        help="Path to keybinds TOML registry (default: <repo>/registry/keybinds.toml)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate registry for exact collisions and prefix-shadowed sequences",
+    )
+    parser.add_argument(
+        "--generate",
+        type=Path,
+        default=None,
+        metavar="OUTPUT_PATH",
+        help="Write generated Markdown keybinding reference to OUTPUT_PATH",
+    )
+    parser.add_argument(
+        "--verify-configs",
+        action="store_true",
+        help="Cross-check declared bindings against existing repository config files",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=repo_default,
+        help="Repository root used by --verify-configs (default: <repo>)",
+    )
+    return parser.parse_args(list(argv))
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if not (args.check or args.generate or args.verify_configs):
+        args.check = True
+
+    try:
+        meta, bindings = load_registry(args.registry)
+    except (FileNotFoundError, tomllib.TOMLDecodeError, ValueError) as exc:
+        print(f"keybinds-check: error loading registry: {exc}", file=sys.stderr)
+        return 2
+
+    if args.check:
+        errors = check_bindings(bindings)
+        if errors:
+            print(
+                f"keybinds-check: FAILED ({len(errors)} collision/shadowing issue(s) found):",
+                file=sys.stderr,
+            )
+            for err in errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        print(
+            f"keybinds-check: OK ({len(bindings)} bindings validated across "
+            f"{len({b.layer for b in bindings})} layers; 0 collisions, 0 unresolved shadows)"
+        )
+
+    if args.generate is not None:
+        md = render_markdown(meta, bindings)
+        args.generate.parent.mkdir(parents=True, exist_ok=True)
+        tmp = args.generate.with_name(f".{args.generate.name}.tmp.{os.getpid()}")
+        tmp.write_text(md, encoding="utf-8")
+        os.replace(tmp, args.generate)
+        print(f"keybinds-check: generated {args.generate} ({len(bindings)} bindings)")
+
+    if args.verify_configs:
+        rc = verify_configs(args.repo_root, bindings)
+        if rc != 0:
+            return rc
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

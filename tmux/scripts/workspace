@@ -1,25 +1,180 @@
 #!/usr/bin/env bash
-# workspace · declarative, project-aware window layouts.
+# workspace · declarative, adaptive project-aware window layouts.
 #
 # Reads layouts/<kind>.conf (lines: "window-name | optional-command").
 # Opens windows in the CURRENT session with the project cwd. NEVER
-# auto-runs build/test/deploy commands — those stay manual in each shell.
+# auto-runs build, test, deploy, .envrc, .venv/bin/activate*, Justfile,
+# Makefile, or .nvim-tasks.json commands.
 #
-# Usage:  workspace [general|go|python|rust|cpp|infra|monitor] [path]
+# Usage:
+#   workspace [--auto] [--pane PANE_ID | PATH]
+#   workspace <general|rust|go|python|cpp|zig|infra|monitor> [--pane PANE_ID | PATH]
+#   workspace --detect [PATH]
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
-KIND="${1:-general}"
+
+die() {
+  echo "workspace: $*" >&2
+  exit 2
+}
+
+has_tf_files() {
+  local dir="$1"
+  local f
+  for f in "$dir"/*.tf; do
+    [[ -e "$f" ]] && return 0
+  done
+  return 1
+}
+
+detect_in_dir() {
+  local d="$1"
+  [[ -f "$d/Cargo.toml" ]] && { printf 'rust\n'; return 0; }
+  if [[ -f "$d/go.mod" || -f "$d/go.work" ]]; then
+    printf 'go\n'; return 0
+  fi
+  if [[ -f "$d/pyproject.toml" || -f "$d/uv.lock" || -f "$d/requirements.txt" || -f "$d/setup.py" || -f "$d/setup.cfg" || -f "$d/Pipfile" ]]; then
+    printf 'python\n'; return 0
+  fi
+  if [[ -f "$d/CMakeLists.txt" || -f "$d/meson.build" ]]; then
+    printf 'cpp\n'; return 0
+  fi
+  if [[ -f "$d/build.zig" || -f "$d/build.zig.zon" ]]; then
+    printf 'zig\n'; return 0
+  fi
+  if [[ -f "$d/compile_commands.json" ]]; then
+    printf 'cpp\n'; return 0
+  fi
+  if has_tf_files "$d" || [[ -f "$d/terraform.tfstate" || -f "$d/Chart.yaml" || -f "$d/kustomization.yaml" || -f "$d/kustomization.yml" || -f "$d/ansible.cfg" ]]; then
+    printf 'infra\n'; return 0
+  fi
+  return 1
+}
+
+detect_layout() {
+  local dir="$1"
+  local detected=""
+  if detected="$(detect_in_dir "$dir")"; then
+    printf '%s\n' "$detected"
+    return 0
+  fi
+
+  # If launched from a nested subdirectory of a git repository, walk up to
+  # the git toplevel (never crossing $HOME or /tmp) to find the project root.
+  if command -v git >/dev/null 2>&1; then
+    local git_top=""
+    git_top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$git_top" && -d "$git_top" ]]; then
+      git_top="$(realpath -e -- "$git_top" 2>/dev/null || true)"
+      if [[ -n "$git_top" && "$git_top" != "/" && "$git_top" != "$HOME" && "$git_top" != "/tmp" ]]; then
+        local cur="$dir"
+        while [[ "$cur" == "$git_top" || "$cur" == "$git_top/"* ]]; do
+          if detected="$(detect_in_dir "$cur")"; then
+            printf '%s\n' "$detected"
+            return 0
+          fi
+          [[ "$cur" == "$git_top" ]] && break
+          cur="$(dirname -- "$cur")"
+        done
+      fi
+    fi
+  fi
+
+  printf 'general\n'
+}
+
+KIND=""
+MODE="auto"
+PATH_ARG=""
+PANE_ID=""
+DETECT_ONLY=0
+
+while (($# > 0)); do
+  case "$1" in
+    --detect)
+      DETECT_ONLY=1
+      shift
+      if (($# > 0)) && [[ "$1" != --* ]]; then
+        PATH_ARG="$1"
+        shift
+      fi
+      ;;
+    --auto|auto)
+      MODE="auto"
+      KIND=""
+      shift
+      ;;
+    --pane)
+      (($# >= 2)) || die "missing pane ID after --pane"
+      PANE_ID="$2"
+      shift 2
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage:
+  workspace [--auto] [--pane PANE_ID | PATH]
+  workspace <general|rust|go|python|cpp|zig|infra|monitor> [--pane PANE_ID | PATH]
+  workspace --detect [PATH]
+EOF
+      exit 0
+      ;;
+    --*)
+      die "unknown option: $1"
+      ;;
+    *)
+      if [[ -z "$KIND" && "$MODE" == "auto" && "$DETECT_ONLY" -eq 0 && "$1" != */* && "$1" != "." && "$1" != ".." && ! -d "$1" ]]; then
+        KIND="$1"
+        MODE="explicit"
+      elif [[ -z "$PATH_ARG" ]]; then
+        PATH_ARG="$1"
+      else
+        die "unexpected argument: $1"
+      fi
+      shift
+      ;;
+  esac
+done
+
 target=()
-if [[ "${2:-}" == --pane ]]; then
-  target=(-t "${3:?missing pane ID}")
+if [[ -n "$PANE_ID" ]]; then
+  [[ "$PANE_ID" =~ ^%[0-9]+$ ]] || die "invalid pane ID: $PANE_ID"
+  target=(-t "$PANE_ID")
+fi
+
+if [[ "$DETECT_ONLY" -eq 1 ]]; then
+  if [[ -n "$PATH_ARG" ]]; then
+    PATH_DIR="$PATH_ARG"
+  elif ((${#target[@]})); then
+    PATH_DIR="$(tmux display-message -p "${target[@]}" '#{pane_current_path}')"
+  elif [[ -n "${TMUX:-}" ]]; then
+    PATH_DIR="$(tmux display-message -p '#{pane_current_path}')"
+  else
+    PATH_DIR="$PWD"
+  fi
+  [[ -d "$PATH_DIR" ]] || { echo "workspace: not a dir: $PATH_DIR" >&2; exit 1; }
+  PATH_DIR="$(realpath -e -- "$PATH_DIR")"
+  detect_layout "$PATH_DIR"
+  exit 0
+fi
+
+if [[ -n "$PATH_ARG" ]]; then
+  PATH_DIR="$PATH_ARG"
+elif ((${#target[@]})); then
   PATH_DIR="$(tmux display-message -p "${target[@]}" '#{pane_current_path}')"
 else
-  PATH_DIR="${2:-$(tmux display-message -p '#{pane_current_path}')}"
+  PATH_DIR="$(tmux display-message -p '#{pane_current_path}')"
 fi
+
 [[ -d "$PATH_DIR" ]] || { echo "workspace: not a dir: $PATH_DIR" >&2; exit 1; }
-PATH_DIR="$(realpath "$PATH_DIR")"
+PATH_DIR="$(realpath -e -- "$PATH_DIR")"
+
+if [[ -z "$KIND" ]]; then
+  KIND="$(detect_layout "$PATH_DIR")"
+fi
+
+[[ "$KIND" =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid layout name: $KIND"
 LAYOUT="$CONF/layouts/$KIND.conf"
-[[ -f "$LAYOUT" ]] || { echo "workspace: unknown layout '$KIND' (see $CONF/layouts)" >&2; exit 2; }
+[[ -f "$LAYOUT" && ! -L "$LAYOUT" ]] || die "unknown layout '$KIND' (see $CONF/layouts)"
 
 cur_session="$(tmux display-message -p "${target[@]}" '#{session_id}')"
 first=""
@@ -35,7 +190,12 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     continue
   fi
   if [[ -n "$cmd" ]]; then
-    tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR" "$cmd"
+    bin="${cmd%% *}"
+    if command -v "$bin" >/dev/null 2>&1; then
+      tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR" "$cmd"
+    else
+      tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR"
+    fi
   else
     tmux new-window -d -t "$cur_session:" -n "$name" -c "$PATH_DIR"
   fi

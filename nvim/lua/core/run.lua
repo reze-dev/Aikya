@@ -24,11 +24,13 @@ function M.complete(lead, line, cursor)
 end
 
 local function launch_terminal(command, root)
-  if vim.fn.executable(command[1]) == 0 then
+  local resolved = require("core.toolchain").resolve_bin(command[1])
+  if vim.fn.executable(resolved) == 0 then
     vim.notify("Run executable unavailable: " .. command[1], vim.log.levels.WARN)
     return
   end
-  Snacks.terminal.open(command, { cwd = root, interactive = false, win = { position = "bottom" } })
+  local argv = vim.list_extend({ resolved }, vim.list_slice(command, 2))
+  Snacks.terminal.open(argv, { cwd = root, interactive = false, win = { position = "bottom" } })
   vim.cmd.stopinsert()
 end
 

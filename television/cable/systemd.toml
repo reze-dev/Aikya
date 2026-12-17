@@ -1,0 +1,74 @@
+[metadata]
+name = "systemd"
+description = "Read-only inspection of systemd user/system units, failed services, and timers"
+
+[source]
+command = [
+  { name = "User Units", run = '''sh -c '
+if ! command -v systemctl >/dev/null 2>&1; then
+  printf "info\t(unavailable)\t-\t-\t-\tsystemctl not installed\n"
+  exit 0
+fi
+systemctl --user list-units --all --no-legend --no-pager --plain 2>/dev/null | while read -r unit load active sub desc; do
+  [ -n "$unit" ] || continue
+  printf "user\t%s\t%s\t%s\t%s\t%s\n" "$unit" "$load" "$active" "$sub" "$desc"
+done || true
+' ''' },
+  { name = "System Units", run = '''sh -c '
+if ! command -v systemctl >/dev/null 2>&1; then
+  printf "info\t(unavailable)\t-\t-\t-\tsystemctl not installed\n"
+  exit 0
+fi
+systemctl list-units --all --no-legend --no-pager --plain 2>/dev/null | while read -r unit load active sub desc; do
+  [ -n "$unit" ] || continue
+  printf "system\t%s\t%s\t%s\t%s\t%s\n" "$unit" "$load" "$active" "$sub" "$desc"
+done || true
+' ''' },
+  { name = "Failed", run = '''sh -c '
+if ! command -v systemctl >/dev/null 2>&1; then
+  printf "info\t(unavailable)\t-\t-\t-\tsystemctl not installed\n"
+  exit 0
+fi
+systemctl --failed --no-legend --no-pager --plain 2>/dev/null | while read -r unit load active sub desc; do
+  [ -n "$unit" ] || continue
+  printf "system\t%s\t%s\t%s\t%s\t%s\n" "$unit" "$load" "$active" "$sub" "$desc"
+done || true
+systemctl --user --failed --no-legend --no-pager --plain 2>/dev/null | while read -r unit load active sub desc; do
+  [ -n "$unit" ] || continue
+  printf "user\t%s\t%s\t%s\t%s\t%s\n" "$unit" "$load" "$active" "$sub" "$desc"
+done || true
+' ''' },
+  { name = "Timers", run = '''sh -c '
+if ! command -v systemctl >/dev/null 2>&1; then
+  printf "info\t(unavailable)\t-\t-\t-\tsystemctl not installed\n"
+  exit 0
+fi
+systemctl list-timers --all --no-legend --no-pager --plain 2>/dev/null | awk "{
+  unit = \$(NF-1)
+  if (unit ~ /\\.timer$/) {
+    printf \"system\\t%s\\ttimer\\tactive\\twaiting\\t%s\\n\", unit, \$0
+  }
+}" || true
+' ''' },
+]
+no_sort = true
+display = "[{split:\t:0}]  {split:\t:1}  ({split:\t:3}/{split:\t:4})  {split:\t:5}"
+output = "{split:\t:1}"
+
+[preview]
+command = '''sh -c '
+scope="$1"; unit="$2"
+if [ "$scope" = "info" ] || ! command -v systemctl >/dev/null 2>&1; then
+  printf "systemctl unavailable.\n"
+  exit 0
+fi
+printf "Scope: %s  Unit: %s  (read-only status)\n---\n" "$scope" "$unit"
+if [ "$scope" = "user" ]; then
+  systemctl --user status --no-pager --lines=30 -- "$unit" 2>&1 || true
+else
+  systemctl status --no-pager --lines=30 -- "$unit" 2>&1 || true
+fi
+' _ '{split:\t:0}' '{split:\t:1}' '''
+
+[ui]
+preview_panel = { header = "Systemd ({split:\t:0}): {split:\t:1}" }

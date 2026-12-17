@@ -1,0 +1,18 @@
+[metadata]
+name = "git-branch"
+description = "Browse local and remote Git branches (read-only)"
+
+[source]
+command = [
+  { name = "Local", run = "if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git for-each-ref --sort=-committerdate --format='%(HEAD)\t%(refname:short)\t%(objectname:short)\t%(subject)' refs/heads 2>/dev/null || true; fi" },
+  { name = "All", run = "if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git for-each-ref --sort=-committerdate --format='%(HEAD)\t%(refname:short)\t%(objectname:short)\t%(subject)' refs/heads refs/remotes 2>/dev/null || true; fi" },
+]
+no_sort = true
+display = '{split:\t:0} {split:\t:1}  ({split:\t:2}) {split:\t:3}'
+output = '{split:\t:1}'
+
+[preview]
+command = '''
+b='{split:\t:1}'
+git --no-pager log --oneline --graph --decorate --color=always -n 30 --end-of-options "$b" 2>/dev/null
+'''

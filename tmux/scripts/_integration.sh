@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# _integration.sh · small shared primitives for the UDE integration helpers.
-# Sourced by editor/palette/superfile-open. Keep this file dependency-free and
-# side-effect free (definitions only).
+# _integration.sh · shared primitives for AIKYA routing & editor helpers.
+# Sourced by editor, editor-run, palette, spf-route, spf-editor, tv-popup.
+# Keep this file dependency-free and side-effect free (definitions only).
 
-# Private per-user runtime root. Prefer XDG_RUNTIME_DIR; fall back to a
-# mode-0700 directory under TMPDIR. Never returns a symlinked or foreign dir.
+# Private per-user runtime root. Prefer XDG_RUNTIME_DIR/ak when XDG_RUNTIME_DIR
+# is valid and <= 55 bytes; otherwise fall back to a mode-0700 directory under
+# ${TMPDIR:-/tmp}/ak-<uid>/ak so managed Unix sockets stay <= 100 bytes.
 integration_runtime_root() {
-  local base
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]]; then
-    base="$XDG_RUNTIME_DIR/integration"
+  local uid base parent tmp
+  uid="$(id -u)"
+  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && ! -L "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" && ${#XDG_RUNTIME_DIR} -le 55 ]]; then
+    base="$XDG_RUNTIME_DIR/ak"
   else
-    base="${TMPDIR:-/tmp}/integration-$(id -u)"
+    tmp="${TMPDIR:-/tmp}"
+    tmp="${tmp%/}"
+    if [[ -z "$tmp" || ! -d "$tmp" || -L "$tmp" || ${#tmp} -gt 55 ]]; then
+      tmp="/tmp"
+    fi
+    parent="$tmp/ak-$uid"
+    [[ -d "$parent" ]] || mkdir -p -m 700 -- "$parent" 2>/dev/null || return 1
+    [[ -d "$parent" && ! -L "$parent" && -O "$parent" ]] || return 1
+    chmod 700 -- "$parent" 2>/dev/null || return 1
+    base="$parent/ak"
   fi
   [[ -d "$base" ]] || mkdir -p -m 700 -- "$base" 2>/dev/null || return 1
   [[ -d "$base" && ! -L "$base" && -O "$base" ]] || return 1
@@ -79,7 +90,7 @@ integration_pid_has_cmdline() {
   return 0
 }
 
-# Stable short hex digest (first 16 chars).
+# Stable short hex digest (first 16 chars; 8-char prefix used for compact paths).
 integration_hash() {
   local input="${1:-}" out
   if command -v sha256sum >/dev/null 2>&1; then
@@ -87,20 +98,21 @@ integration_hash() {
     out="${out%% *}"
     printf '%s\n' "${out:0:16}"
   else
-    out="$(printf '%s' "$input" | cksum 2>/dev/null | awk '{printf "%x", $1}')"
+    out="$(printf '%s' "$input" | cksum 2>/dev/null | awk '{printf "%08x", $1}')"
     printf '%s\n' "${out:0:16}"
   fi
 }
 
-# Generate a fresh socket path inside an existing private directory. Each
-# designated editor launch gets its own socket; a name is never reused, so a
-# stale metadata record can never cause us to unlink a socket that might still
-# be served by a live Neovim. The name is kept short because Unix socket paths
-# are limited to ~107 bytes.
+# Generate a fresh compact socket path inside an existing private directory:
+#   $dir/nvim-managed-<id8>.sock
+# Each designated editor launch gets its own unique socket; a name is never
+# reused, and total path length stays <= 100 bytes for Linux sun_path safety.
 integration_unique_socket() {
-  local dir="${1:?directory required}" stamp
+  local dir="${1:?directory required}" stamp id8
   stamp="$(date +%s%N 2>/dev/null || date +%s)-$$-${RANDOM}${RANDOM}"
-  printf '%s/nvim-%s.sock\n' "${dir%/}" "$(integration_hash "$stamp")"
+  id8="$(integration_hash "$stamp")"
+  id8="${id8:0:8}"
+  printf '%s/nvim-managed-%s.sock\n' "${dir%/}" "$id8"
 }
 
 # True when $1 is $2 or descends from it. GNU/Linux /proc only. Used to tie a
@@ -120,21 +132,19 @@ integration_pid_is_descendant() {
   return 1
 }
 
-# Ask the Neovim listening on $1 who it is (getpid). Prints the pid only when
-# the socket is live and answers within a short timeout. This is how we confirm
-# a socket really serves the instance named in metadata instead of merely
-# existing on disk.
+# Ask the Neovim listening on $1 who it is (getpid). Delegates to the bounded
+# headless RPC probe next to this file so controlling PTY descriptors cannot
+# trigger TUI output, and fails closed on missing helpers, deadlines, or
+# non-positive output.
 integration_socket_nvim_pid() {
-  local sock="$1" out timeout_bin
-  [[ -S "$sock" ]] || return 1
-  timeout_bin="$(command -v timeout 2>/dev/null || true)"
-  if [[ -n "$timeout_bin" ]]; then
-    out="$("$timeout_bin" 3 nvim --server "$sock" --remote-expr 'getpid()' 2>/dev/null)" || return 1
-  else
-    out="$(nvim --server "$sock" --remote-expr 'getpid()' 2>/dev/null)" || return 1
-  fi
+  local sock="${1:-}" script_dir probe_bin out
+  [[ -n "$sock" && -S "$sock" && ! -L "$sock" ]] || return 1
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || return 1
+  probe_bin="$script_dir/probe-pid"
+  [[ -x "$probe_bin" && ! -L "$probe_bin" ]] || return 1
+  out="$("$probe_bin" "$sock" 3 2>/dev/null)" || return 1
   out="${out//$'\r'/}"
   out="${out//$'\n'/}"
-  [[ "$out" =~ ^[0-9]+$ ]] || return 1
+  [[ "$out" =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$out"
 }

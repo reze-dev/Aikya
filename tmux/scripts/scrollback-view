@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# scrollback-view · open a pane's full scrollback buffer (wrapped lines joined)
+# in a read-only Neovim popup (or less fallback on minimal RHEL hosts).
+set -euo pipefail
+
+pane="${TMUX_ORIGIN_PANE:-${TMUX_PANE:-}}"
+if [[ "${1:-}" == "--pane" ]]; then
+  shift
+  pane="${1:-}"
+  shift || true
+elif [[ -n "${1:-}" ]]; then
+  pane="$1"
+fi
+[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+
+tmp="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/aikya-scrollback.XXXXXX")"
+chmod 600 "$tmp"
+cleanup() { rm -f -- "$tmp"; }
+trap cleanup EXIT
+
+if [[ -n "$pane" ]]; then
+  tmux capture-pane -p -J -S - -t "$pane" >"$tmp"
+else
+  tmux capture-pane -p -J -S - >"$tmp"
+fi
+
+if command -v nvim >/dev/null 2>&1; then
+  nvim -R \
+    -c 'setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nomodifiable wrap' \
+    -c 'nnoremap <buffer> q <cmd>qa!<cr>' \
+    -c 'normal! G' \
+    -- "$tmp"
+elif command -v less >/dev/null 2>&1; then
+  less -R +G -- "$tmp"
+else
+  cat -- "$tmp"
+fi

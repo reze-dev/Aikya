@@ -1,0 +1,21 @@
+[metadata]
+name = "dirs"
+description = "Search directories in the current workspace (fd with POSIX find fallback)"
+
+[source]
+command = [
+  { name = "Default", run = "if command -v fd >/dev/null 2>&1; then fd --type d --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type d -print | sed 's|^\\./||'; fi" },
+  { name = "Hidden", run = "if command -v fd >/dev/null 2>&1; then fd --type d --hidden --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type d -print | sed 's|^\\./||'; fi" },
+]
+
+[preview]
+command = "if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --icons=auto --group-directories-first -- '{}'; else ls -la --color=always -- '{}' 2>/dev/null || ls -la -- '{}'; fi"
+
+[keybindings]
+shortcut = "f2"
+ctrl-up = "actions:goto_parent_dir"
+
+[actions.goto_parent_dir]
+description = "Re-open tv dirs in the parent directory"
+command = "tv dirs .."
+mode = "execute"

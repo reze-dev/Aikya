@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "name": "09-devops",
+  "description": "DevOps, API/DB, monitoring, SSH, and optional AI CLI workflows (Television channels, ai-launch, Fish helpers)",
+  "files": [
+    {
+      "source": "television/cable/api-db.toml",
+      "target": ".config/television/cable/api-db.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/containers.toml",
+      "target": ".config/television/cable/containers.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/journals.toml",
+      "target": ".config/television/cable/journals.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/k8s.toml",
+      "target": ".config/television/cable/k8s.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/net-diag.toml",
+      "target": ".config/television/cable/net-diag.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/ssh-hosts.toml",
+      "target": ".config/television/cable/ssh-hosts.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/systemd.toml",
+      "target": ".config/television/cable/systemd.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/ai-launch",
+      "target": ".config/tmux/scripts/ai-launch",
+      "mode": "0755"
+    },
+    {
+      "source": "fish/conf.d/aikya-devops.fish",
+      "target": ".config/fish/conf.d/aikya-devops.fish",
+      "mode": "0644"
+    }
+  ]
+}

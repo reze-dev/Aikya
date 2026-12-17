@@ -1,0 +1,11 @@
+[metadata]
+name = "projects"
+description = "Discover AIKYA project roots, Git worktrees, and frecent directories"
+
+[source]
+command = "sess=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/sessionizer\"; if [ -x \"$sess\" ]; then \"$sess\" --list 2>/dev/null; elif command -v fd >/dev/null 2>&1; then fd --absolute-path --type d --max-depth 2 . \"$HOME/Projects\" 2>/dev/null | sed 's/^/[project]\\t/'; fi"
+no_sort = true
+output = '{split:\t:1}'
+
+[preview]
+command = "p='{split:\\t:1}'; if command -v git >/dev/null 2>&1 && git -C \"$p\" rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -C \"$p\" status -sb 2>/dev/null; echo; git -C \"$p\" --no-pager log --oneline -8 --color=always 2>/dev/null; elif command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --icons=auto -- \"$p\"; else ls -la -- \"$p\"; fi"

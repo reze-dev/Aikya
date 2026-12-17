@@ -1,0 +1,162 @@
+[metadata]
+name = "tasks"
+description = "Safe static task discovery across Cargo, UV/Python, Go, CMake, Zig, and optional Justfile"
+
+[source]
+command = '''sh -c '
+emit() {
+  printf "%s\t%s\t%s\t%s\n" "$1" "$2" "$3" "$4"
+}
+
+if [ -f Cargo.toml ]; then
+  emit cargo build "cargo build" "Build Cargo package/workspace"
+  emit cargo build "cargo build --release" "Build optimized release targets"
+  emit cargo build "cargo check" "Check compilation without codegen"
+  emit cargo run "cargo run" "Run default Cargo binary"
+  awk "
+    /^\[\[bin\]\]/ { sec=\"bin\"; next }
+    /^\[\[example\]\]/ { sec=\"example\"; next }
+    /^\[/ { sec=\"\"; next }
+    sec != \"\" && /^[[:space:]]*name[[:space:]]*=/ {
+      val=\$0
+      sub(/^[^=]*=[[:space:]]*[\"'\'']/, \"\", val)
+      sub(/[\"'\''].*$/, \"\", val)
+      if (val ~ /^[A-Za-z0-9_.-]+$/) {
+        print sec \"\t\" val
+      }
+    }
+  " Cargo.toml 2>/dev/null | while IFS="$(printf "\t")" read -r kind name; do
+    emit cargo run "cargo run --$kind $name" "Run Cargo $kind target: $name"
+  done
+  emit cargo test "cargo test" "Run Cargo unit and integration tests"
+  emit cargo lint "cargo clippy --all-targets --all-features" "Run Clippy lints"
+  emit cargo format "cargo fmt --all" "Format Rust sources"
+  emit cargo format "cargo fmt --all --check" "Check Rust formatting"
+  emit cargo debug "cargo test --no-run" "Compile test binaries for debugger"
+  emit cargo benchmark "cargo bench" "Run Cargo benchmarks"
+  emit cargo doc "cargo doc --no-deps --open" "Build and open Rust documentation"
+fi
+
+if [ -f pyproject.toml ] || [ -f uv.lock ] || [ -f requirements.txt ]; then
+  if command -v uv >/dev/null 2>&1; then
+    emit uv build "uv build" "Build Python wheel and source distribution"
+    emit uv run "uv run python" "Run Python in project environment"
+    emit uv test "uv run pytest" "Run pytest suite"
+    emit uv lint "uv run ruff check" "Lint Python code with Ruff"
+    emit uv format "uv run ruff format" "Format Python code with Ruff"
+    emit uv debug "uv run python -m pdb" "Debug Python script with pdb"
+    emit uv benchmark "uv run pytest --benchmark-only" "Run pytest benchmarks"
+    emit uv doc "uv run python -m pydoc -b" "Serve Python documentation"
+  else
+    emit python build "python3 -m build" "Build Python distribution"
+    emit python run "python3" "Run Python interpreter"
+    emit python test "python3 -m pytest" "Run pytest suite"
+    emit python lint "ruff check" "Lint Python code with Ruff"
+    emit python format "ruff format" "Format Python code with Ruff"
+    emit python debug "python3 -m pdb" "Debug Python script with pdb"
+    emit python benchmark "python3 -m pytest --benchmark-only" "Run pytest benchmarks"
+    emit python doc "python3 -m pydoc -b" "Serve Python documentation"
+  fi
+  if [ -f pyproject.toml ]; then
+    awk "
+      /^\[project\.scripts\]/ || /^\[tool\.uv\.scripts\]/ { in_sec=1; next }
+      /^\[/ { in_sec=0; next }
+      in_sec && /^[[:space:]]*[A-Za-z0-9_.-]+[[:space:]]*=/ {
+        k=\$0
+        sub(/^[[:space:]]*/, \"\", k)
+        sub(/[[:space:]]*=.*$/, \"\", k)
+        if (k ~ /^[A-Za-z0-9_.-]+$/) print k
+      }
+    " pyproject.toml 2>/dev/null | while IFS= read -r script; do
+      if command -v uv >/dev/null 2>&1; then
+        emit uv run "uv run $script" "Run pyproject script: $script"
+      else
+        emit python run "$script" "Run pyproject script: $script"
+      fi
+    done
+  fi
+fi
+
+if [ -f go.mod ] || [ -f go.work ]; then
+  emit go build "go build ./..." "Build all Go packages"
+  emit go run "go run ." "Run main Go package"
+  emit go test "go test ./..." "Run Go test suite"
+  emit go test "go test -race -cover ./..." "Run Go tests with race detector and coverage"
+  if command -v golangci-lint >/dev/null 2>&1; then
+    emit go lint "golangci-lint run" "Run golangci-lint checks"
+  fi
+  emit go lint "go vet ./..." "Run go vet static analyzer"
+  emit go format "gofmt -w ." "Format Go sources"
+  if command -v gofumpt >/dev/null 2>&1; then
+    emit go format "gofumpt -w ." "Format Go sources with gofumpt"
+  fi
+  emit go debug "dlv debug ." "Debug Go package with Delve"
+  emit go benchmark "go test -bench=. -benchmem ./..." "Run Go benchmarks"
+  emit go doc "go doc -all ." "Show Go package documentation"
+fi
+
+if [ -f CMakeLists.txt ]; then
+  emit cmake build "cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build --parallel" "Configure and build CMake project"
+  emit cmake build "cmake --build build --parallel" "Build configured CMake targets"
+  emit cmake run "cmake --build build --parallel" "Build runnable CMake targets"
+  awk "
+    /add_executable[[:space:]]*\(/ {
+      line=\$0
+      sub(/^.*add_executable[[:space:]]*\([[:space:]]*/, \"\", line)
+      sub(/[[:space:]\)\r\n].*$/, \"\", line)
+      if (line ~ /^[A-Za-z0-9_.-]+$/) print line
+    }
+  " CMakeLists.txt 2>/dev/null | while IFS= read -r target; do
+    emit cmake run "cmake --build build --target $target" "Build CMake executable target: $target"
+  done
+  emit cmake test "ctest --test-dir build --output-on-failure" "Run CTest suite"
+  emit cmake lint "clang-tidy -p build" "Run clang-tidy static analysis"
+  emit cmake format "clang-format -i" "Format C/C++ sources"
+  emit cmake debug "gdb ./build/" "Debug built executable with GDB"
+  emit cmake benchmark "ctest --test-dir build -R bench --output-on-failure" "Run CTest benchmarks"
+  emit cmake doc "doxygen" "Generate C/C++ API documentation"
+fi
+
+if [ -f build.zig ]; then
+  emit zig build "zig build" "Build Zig project"
+  emit zig build "zig build -Doptimize=ReleaseSafe" "Build ReleaseSafe Zig artifacts"
+  emit zig run "zig build run" "Run Zig default target"
+  emit zig test "zig build test" "Run Zig test suite"
+  emit zig lint "zig ast-check" "Check Zig syntax and AST"
+  emit zig format "zig fmt ." "Format Zig sources"
+  emit zig debug "gdb ./zig-out/bin/" "Debug Zig output binary with GDB"
+  emit zig benchmark "zig build -Doptimize=ReleaseFast" "Build ReleaseFast Zig benchmark binary"
+  emit zig doc "zig build -femit-docs" "Generate Zig documentation"
+  awk "
+    /\.step[[:space:]]*\([[:space:]]*\"[A-Za-z0-9_.-]+\"/ {
+      s=\$0
+      sub(/^.*\.step[[:space:]]*\([[:space:]]*\"/, \"\", s)
+      sub(/\".*$/, \"\", s)
+      if (s ~ /^[A-Za-z0-9_.-]+$/ && s != \"run\" && s != \"test\") print s
+    }
+  " build.zig 2>/dev/null | while IFS= read -r step; do
+    emit zig run "zig build $step" "Run Zig build step: $step"
+  done
+fi
+
+for jf in Justfile justfile .justfile; do
+  if [ -f "$jf" ]; then
+    awk "
+      /^[[:space:]]/ || /^#/ { next }
+      /^[A-Za-z][A-Za-z0-9_-]*([[:space:]]+[^:=]*)?:/ && !/:=/ {
+        r=\$0
+        sub(/[:[:space:]].*$/, \"\", r)
+        if (r ~ /^[A-Za-z][A-Za-z0-9_-]*$/) print r
+      }
+    " "$jf" 2>/dev/null | while IFS= read -r recipe; do
+      emit just recipe "just $recipe" "Justfile recipe ($jf): $recipe"
+    done
+    break
+  fi
+done
+' '''
+display = "{split:\t:0}  [{split:\t:1}]  {split:\t:2}"
+output = "{split:\t:2}"
+
+[preview]
+command = "printf 'Ecosystem: %s\nCategory:  %s\nCommand:   %s\nDetails:   %s\n' '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '{split:\t:3}'"
