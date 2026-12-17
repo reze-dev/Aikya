@@ -1,6 +1,15 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
+*.pyc
+
+# AIKYA runtime SQLite database
+.aikya.db
+.aikya.db-wal
+.aikya.db-shm
+
+# Rust build artifacts
+target/
 
 # Editor / OS temp files
 *.swp
