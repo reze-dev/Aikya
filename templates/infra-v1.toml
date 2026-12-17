@@ -1,0 +1,180 @@
+schema_version = 1
+id = "infra-v1"
+name = "Infrastructure Operations v1"
+version = 1
+description = "Seven-phase infrastructure lifecycle with hardening, validation, and rollback paths."
+initial_phase = "discovery"
+terminal_phases = ["decommission"]
+
+[[phases]]
+id = "discovery"
+name = "Discovery"
+order = 1
+description = "Inspect existing infrastructure inventory, context, and risk."
+required_deliverables = ["inventory-baseline"]
+terminal = false
+
+[[phases]]
+id = "architecture"
+name = "Architecture"
+order = 2
+description = "Define declarative topology, access scope, and rollback plan."
+required_deliverables = ["infra-architecture"]
+terminal = false
+
+[[phases]]
+id = "provisioning"
+name = "Provisioning"
+order = 3
+description = "Prepare modules and verify dry-run plans against target environments."
+required_deliverables = ["dry-run-plan"]
+terminal = false
+
+[[phases]]
+id = "hardening"
+name = "Hardening"
+order = 4
+description = "Enforce least-privilege credentials, policies, and network guards."
+required_deliverables = ["hardening-checklist"]
+terminal = false
+
+[[phases]]
+id = "validation"
+name = "Validation"
+order = 5
+description = "Execute schema checks, dry-run validation, and smoke probes."
+required_deliverables = ["validation-report"]
+terminal = false
+
+[[phases]]
+id = "operation"
+name = "Operation"
+order = 6
+description = "Monitor active infrastructure and maintain audit records."
+required_deliverables = ["rollout-record"]
+terminal = false
+
+[[phases]]
+id = "decommission"
+name = "Decommission"
+order = 7
+description = "Retire target infrastructure and archive final audit records."
+required_deliverables = ["decommission-record"]
+terminal = true
+
+[[transitions]]
+id = "discovery-to-architecture"
+name = "Advance To Architecture"
+from = "discovery"
+to = "architecture"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["inventory-baseline"]
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Proceed to architecture after baseline inventory."
+
+[[transitions]]
+id = "architecture-to-provisioning"
+name = "Approve Architecture"
+from = "architecture"
+to = "provisioning"
+kind = "forward"
+requires_approval = true
+approval_role = "architect"
+required_deliverables = ["infra-architecture"]
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Approve declarative topology for provisioning."
+
+[[transitions]]
+id = "provisioning-to-hardening"
+name = "Submit For Hardening"
+from = "provisioning"
+to = "hardening"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["dry-run-plan"]
+required_work_items_closed = false
+min_passed_workflows = 1
+description = "Move provisioned manifests into security hardening."
+
+[[transitions]]
+id = "hardening-to-validation"
+name = "Submit For Validation"
+from = "hardening"
+to = "validation"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["hardening-checklist"]
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Validate hardened infrastructure configuration."
+
+[[transitions]]
+id = "validation-to-operation"
+name = "Approve Rollout"
+from = "validation"
+to = "operation"
+kind = "forward"
+requires_approval = true
+approval_role = "operator"
+required_deliverables = ["validation-report"]
+required_work_items_closed = true
+min_passed_workflows = 1
+description = "Promote validated infrastructure into active operation."
+
+[[transitions]]
+id = "validation-back-to-provisioning"
+name = "Revise Provisioning"
+from = "validation"
+to = "provisioning"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Return to provisioning when validation fails."
+
+[[transitions]]
+id = "operation-to-decommission"
+name = "Decommission Infrastructure"
+from = "operation"
+to = "decommission"
+kind = "forward"
+requires_approval = true
+approval_role = "operator"
+required_deliverables = ["rollout-record"]
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Retire infrastructure resources into decommission."
+
+[[transitions]]
+id = "operation-back-to-provisioning"
+name = "Plan Change Iteration"
+from = "operation"
+to = "provisioning"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Return to provisioning for planned infrastructure changes."
+
+[[transitions]]
+id = "decommission-reopen-operation"
+name = "Reopen Operations"
+from = "decommission"
+to = "operation"
+kind = "reopen"
+requires_approval = true
+approval_role = "operator"
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Reopen decommissioned infrastructure into operation."

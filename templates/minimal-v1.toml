@@ -1,0 +1,96 @@
+schema_version = 1
+id = "minimal-v1"
+name = "Minimal Workflow v1"
+version = 1
+description = "Three-phase lightweight lifecycle for small utilities and experiments."
+initial_phase = "active"
+terminal_phases = ["completed"]
+
+[[phases]]
+id = "active"
+name = "Active"
+order = 1
+description = "Build, verify, and iterate on active project tasks."
+required_deliverables = []
+terminal = false
+
+[[phases]]
+id = "paused"
+name = "Paused"
+order = 2
+description = "Hold active execution while preserving project state."
+required_deliverables = []
+terminal = false
+
+[[phases]]
+id = "completed"
+name = "Completed"
+order = 3
+description = "Finalize project work and retain audit history."
+required_deliverables = ["summary-note"]
+terminal = true
+
+[[transitions]]
+id = "active-to-paused"
+name = "Pause Project"
+from = "active"
+to = "paused"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Pause active project work."
+
+[[transitions]]
+id = "paused-to-active"
+name = "Resume Project"
+from = "paused"
+to = "active"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Resume paused project work."
+
+[[transitions]]
+id = "active-to-completed"
+name = "Complete Project"
+from = "active"
+to = "completed"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["summary-note"]
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Complete active project once work items close."
+
+[[transitions]]
+id = "paused-to-completed"
+name = "Close Paused Project"
+from = "paused"
+to = "completed"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Complete paused project."
+
+[[transitions]]
+id = "completed-reopen-active"
+name = "Reopen Project"
+from = "completed"
+to = "active"
+kind = "reopen"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Reopen completed project back to active."

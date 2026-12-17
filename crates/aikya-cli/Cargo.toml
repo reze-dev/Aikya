@@ -1,0 +1,24 @@
+[package]
+name = "aikya-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Synchronous CLI entry point for AIKYA project lifecycle, workspace, and toolchain operations."
+
+[[bin]]
+name = "aikya"
+path = "src/main.rs"
+
+[dependencies]
+aikya-adapters = { path = "../aikya-adapters" }
+aikya-domain = { path = "../aikya-domain" }
+aikya-store = { path = "../aikya-store" }
+clap.workspace = true
+clap_complete.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+tempfile.workspace = true

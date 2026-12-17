@@ -1,0 +1,159 @@
+schema_version = 1
+id = "research-v1"
+name = "Research Investigation v1"
+version = 1
+description = "Six-phase reproducible research lifecycle from hypothesis through archival."
+initial_phase = "hypothesis"
+terminal_phases = ["archived"]
+
+[[phases]]
+id = "hypothesis"
+name = "Hypothesis"
+order = 1
+description = "Define research question, baseline claims, and evaluation method."
+required_deliverables = ["research-proposal"]
+terminal = false
+
+[[phases]]
+id = "exploration"
+name = "Exploration"
+order = 2
+description = "Survey literature, datasets, and candidate prototypes."
+required_deliverables = ["exploration-notes"]
+terminal = false
+
+[[phases]]
+id = "experiment"
+name = "Experiment"
+order = 3
+description = "Run controlled fixtures and record raw reproducible measurements."
+required_deliverables = ["experiment-log"]
+terminal = false
+
+[[phases]]
+id = "analysis"
+name = "Analysis"
+order = 4
+description = "Evaluate collected evidence against the original hypothesis."
+required_deliverables = ["analysis-report"]
+terminal = false
+
+[[phases]]
+id = "synthesis"
+name = "Synthesis"
+order = 5
+description = "Consolidate findings, peer review notes, and reproducible artifacts."
+required_deliverables = ["synthesis-brief"]
+terminal = false
+
+[[phases]]
+id = "archived"
+name = "Archived"
+order = 6
+description = "Preserve final research conclusions and immutable evidence."
+required_deliverables = []
+terminal = true
+
+[[transitions]]
+id = "hypothesis-to-exploration"
+name = "Start Exploration"
+from = "hypothesis"
+to = "exploration"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["research-proposal"]
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Move from hypothesis formulation to exploration."
+
+[[transitions]]
+id = "exploration-to-experiment"
+name = "Start Experiment"
+from = "exploration"
+to = "experiment"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["exploration-notes"]
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Begin controlled experiments after exploration."
+
+[[transitions]]
+id = "experiment-to-analysis"
+name = "Analyze Evidence"
+from = "experiment"
+to = "analysis"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["experiment-log"]
+required_work_items_closed = false
+min_passed_workflows = 1
+description = "Analyze recorded experimental measurements."
+
+[[transitions]]
+id = "experiment-back-to-hypothesis"
+name = "Refine Hypothesis"
+from = "experiment"
+to = "hypothesis"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Return to hypothesis when experiment invalidates assumptions."
+
+[[transitions]]
+id = "analysis-to-synthesis"
+name = "Synthesize Findings"
+from = "analysis"
+to = "synthesis"
+kind = "forward"
+requires_approval = true
+approval_role = "reviewer"
+required_deliverables = ["analysis-report"]
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Promote verified analysis to final synthesis."
+
+[[transitions]]
+id = "analysis-back-to-experiment"
+name = "Repeat Experiment"
+from = "analysis"
+to = "experiment"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Return to experiment when analysis requires more data."
+
+[[transitions]]
+id = "synthesis-to-archived"
+name = "Archive Investigation"
+from = "synthesis"
+to = "archived"
+kind = "forward"
+requires_approval = true
+approval_role = "lead"
+required_deliverables = ["synthesis-brief"]
+required_work_items_closed = true
+min_passed_workflows = 0
+description = "Archive completed research investigation."
+
+[[transitions]]
+id = "archived-reopen-hypothesis"
+name = "Reopen Investigation"
+from = "archived"
+to = "hypothesis"
+kind = "reopen"
+requires_approval = true
+approval_role = "lead"
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = 0
+description = "Reopen archived investigation with a revised hypothesis."
