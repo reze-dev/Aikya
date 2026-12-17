@@ -1,13 +1,33 @@
 # ADR 0001: Single-Source Ownership Boundaries and Zero-Daemon Architecture
 
-AIKYA is organized as a pure systems-integration repository with strict single-source ownership per **Managed Layer** and zero custom background daemons, databases, or message brokers. All cross-tool integration uses native CLI flags, environment variables, Unix domain sockets, Neovim MessagePack RPC (`nvim --headless -l`), Tmux hooks/formats, and signals (`SIGUSR1`).
+Status: Amended (2026-12-18)
+
+## Context and Decision
+
+AIKYA enforces strict single-source ownership per **Managed Layer** and maintains an absolute zero-daemon rule.
+
+The environment runs zero background daemons, zero resident services, zero message brokers, and zero custom IPC servers. The `aikya` CLI executes as one synchronous Rust process per command with zero Tokio or async runtimes.
+
+Cross-tool integration uses native CLI flags, environment variables, Unix sockets, Neovim RPC (`nvim --headless -l`), Tmux hooks, and `SIGUSR1` signals.
+
+## Amendment: Daemon-Free Embedded SQLite
+
+This amendment permits daemon-free, embedded per-project SQLite storage for mutable project lifecycle and work-item state.
+
+The `aikya-store` crate opens the `.aikya.db` file of each project in-process through `rusqlite`. Connections enable `PRAGMA journal_mode = WAL` and `PRAGMA foreign_keys = ON`.
+
+Embedded SQLite introduces no background daemon, no resident socket server, and no custom IPC broker. Each read or write **Transaction** runs synchronously inside the invoking CLI process and closes on exit.
 
 ## Considered Options
 
-- **Custom coordinator daemon (Unix socket / SQLite state):** rejected because it introduces an extra failure domain, startup latency, lifecycle drift across SSH/headless environments, and operational state that duplicates Tmux and Neovim's native IPC.
-- **Native-first zero-daemon integration (chosen):** each tool remains independently runnable and debuggable; Tmux owns multiplexing/session state, Neovim owns editor buffers via per-session `--listen` sockets, Kitty reloads palettes via `SIGUSR1` (`allow_remote_control no`), and shell hooks stay strictly reactive.
+- **Custom coordinator daemon:** AIKYA rejects a resident daemon because it adds a failure domain, startup latency, and SSH drift.
+- **Unstructured Markdown state files:** AIKYA rejects scattered mutable files because they lack relational integrity, atomic audits, and full-text search.
+- **Zero-daemon integration with embedded SQLite (chosen):** Native tools keep ownership while `aikya` stores project state synchronously via `rusqlite`.
 
 ## Consequences
 
-- Every integration helper (`editor`, `spf-route`, `theme-switch`, `sessionizer`) is stateless across invocations except for verified `$XDG_RUNTIME_DIR/ak/` metadata and `$XDG_CACHE_HOME/aikya/theme/` outputs, failing closed to safe local defaults when a helper or optional binary is absent.
-- Excluded tools (`lazygit`, `rex`, `rune`, `tuios`, `nushell`) are removed from AIKYA's managed scope without deleting pre-existing user files on disk.
+- Tmux owns workspace multiplexing, and Neovim owns editor buffers through per-session **Managed Editor** sockets under **Runtime Root**.
+- Kitty reloads color themes through `SIGUSR1` (`allow_remote_control no`), and Fish shell hooks stay reactive.
+- Integration helpers stay stateless outside **Runtime Root**, `$XDG_CACHE_HOME/aikya/theme/`, `$XDG_STATE_HOME/aikya/`, and `.aikya.db`.
+- Every integration helper fails closed to safe local defaults when an optional binary or socket does not exist.
+- AIKYA removes **Excluded Tool** references from managed scope without deleting existing user files on disk. Excluded tools include `lazygit`, `rex`, `rune`, `tuios`, `zellij`, `screen`, `stow`, and `nushell`.

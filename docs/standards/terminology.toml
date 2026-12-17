@@ -1,0 +1,1180 @@
+# AIKYA Approved Terminology Register
+# Aligned with GLOSSARY.md, docs/audit/documentation.md, and ASD-STE100 Issue 9 (2025-01-15).
+
+[metadata]
+schema_version = 1
+standard = "ASD-STE100"
+issue = "9"
+issue_date = "2025-01-15"
+language_variant = "en-US"
+policy_document = "docs/standards/writing-policy.md"
+glossary_document = "GLOSSARY.md"
+compliance_document = "docs/standards/compliance.md"
+dictionary_verified = false
+notes = "Project technical register aligned with GLOSSARY.md and docs/audit/documentation.md. Pending full Part 2 dictionary review against the official Issue 9 PDF."
+
+[writing_rules]
+max_procedural_words = 20
+max_descriptive_words = 25
+recommended_procedural_margin = 18
+recommended_descriptive_margin = 22
+allow_contractions = false
+allow_prose_semicolons = false
+voice = "active"
+procedure_mood = "imperative"
+english_variant = "en-US"
+allowed_compliance_statuses = [
+  "NOT REVIEWED",
+  "PARTIALLY REVIEWED",
+  "CORRECTIONS NECESSARY",
+  "REVIEW COMPLETE",
+]
+
+# ---------------------------------------------------------------------------
+# Canonical AIKYA Terms from GLOSSARY.md
+# ---------------------------------------------------------------------------
+
+[[glossary_terms]]
+term = "Runway"
+definition = "Shell-only Tmux session rooted at $HOME that attaches outside known project directories and never auto-starts a Managed Editor."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Default startup session when no eligible project root matches."
+avoid = ["fallback workspace", "scratch session", "home project"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Managed Editor"
+definition = "Single Neovim process inside a dedicated edit Tmux window for one Session Identity, verified by 6-point metadata and probe-pid checks."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Verified per-session Neovim instance listening on a unique Runtime Root Unix socket."
+avoid = ["global editor", "active-pane nvim", "shared server"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Session Identity"
+definition = "Deterministic Tmux session name formatted as sanitized_basename-hash6 from a canonical realpath directory path."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Unique session identifier preventing directory name collisions."
+avoid = ["raw folder name", "tmux session label"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Worktree Identity"
+definition = "Tmux session and window metadata (@aikya_repo, @aikya_worktree, @git_branch) distinguishing linked Git worktrees."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Per-worktree tracking alongside distinct Session Identity and Managed Editor sockets."
+avoid = ["repo-level session", "branch-only tag"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Runtime Root"
+definition = "Private 0700 per-user directory holding per-session editor directories, flock locks, metadata, and Managed Editor sockets."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Transient runtime socket and lock directory under XDG_RUNTIME_DIR or safe /tmp fallback."
+avoid = ["/tmp/opencode", "shared scratch dir"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Origin Pane"
+definition = "Explicit Tmux pane ID captured before a popup opens so routing helpers target the caller session."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Explicit pane context carried via SUPERFILE_ORIGIN_PANE, TMUX_ORIGIN_PANE, PALETTE_PANE, or TMUX_PANE."
+avoid = ["current pane", "active pane"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "spf-cd"
+definition = "Read-only validator invoked by the Fish spf wrapper to parse Superfile lastdir data safely via shlex.split."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Safe Superfile last-directory parser emitting an existing absolute directory without sourcing."
+avoid = ["sourced lastdir", "eval cd"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "spf-route"
+definition = "Tmux Prefix e popup wrapper that resolves Origin Pane and sets EDITOR to spf-editor only for the spf child process."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Popup routing helper for Superfile inside Tmux."
+avoid = ["global $EDITOR", "superfile-open"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "spf-editor"
+definition = "Target receiver invoked by Superfile e and E actions to forward files to a Managed Editor or prompt on directories."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Editor receiver inside spf-route without implicit editor creation."
+avoid = ["direct nvim launcher"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Runtime Theme State"
+definition = "Fixed six-file allowlist plus cache and Base46 state paths mutated by theme-switch outside Backup Manifest drift checks."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Mutable theme targets kept separate from static Managed Layer configuration files."
+avoid = ["in-place config rewrite", "symlinked theme"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Backup Manifest"
+definition = "JSON receipt (manifest.json) inside a 0700 backup directory recording file preimages, hashes, modes, and created directories."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Preimage metadata enabling guarded rollback in bin/sync."
+avoid = ["ad-hoc .bak files"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Managed Layer"
+definition = "Application configuration boundary owned singly in AIKYA and deployed by bin/sync or Home Manager."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Configured tool layer within AIKYA scope."
+avoid = ["Stow package", "multi-owner config"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Excluded Tool"
+definition = "External tool outside AIKYA Managed Layer scope whose repository references are purged while user files stay untouched."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Tools such as lazygit, rex, rune, tuios, zellij, screen, stow, and nushell."
+avoid = ["uninstalled binary", "deleted user config"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Untrusted Repository"
+definition = "Workspace directory whose local automation files must never run automatically without explicit user action or approval."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Repositories inspected during navigation, discovery, or opening."
+avoid = ["auto-activated workspace"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[glossary_terms]]
+term = "Keybinding Registry"
+definition = "Canonical TOML declaration (registry/keybinds.toml) across seven Managed Layer input surfaces verified by scripts/keybinds-check."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Single keybinding source of truth across kitty, tmux, fish, fzf, television, neovim, and superfile."
+avoid = ["manual markdown table"]
+source = "GLOSSARY.md"
+review_status = "PARTIALLY REVIEWED"
+
+# ---------------------------------------------------------------------------
+# AIKYA Lifecycle, CLI, and Persistence Domain Terms
+# ---------------------------------------------------------------------------
+
+[[domain_terms]]
+term = "Project Manifest"
+definition = "Committed .aikya.toml file storing project metadata, pinned Lifecycle Template version, and declarative project configuration."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Committed configuration half of the two-file project footprint."
+avoid = ["project dotfile", "repo settings file"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Project Database"
+definition = "Gitignored .aikya.db embedded SQLite file storing mutable project state across five separated domain dimensions."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Local SQLite database (WAL mode, foreign_keys = ON) per tracked project."
+avoid = ["global tracker db", "central project store"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Cross-Project Index"
+definition = "Registry database under $XDG_STATE_HOME/aikya/ indexing known projects, paths, and metadata outside repository trees."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Global user-level index for multi-project lookup and dashboard views."
+avoid = ["global work-item store"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Lifecycle Template"
+definition = "Versioned TOML definition (such as software-v1, infra-v1, research-v1, or minimal-v1) specifying phases, transitions, and gates."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Data-driven lifecycle specification pinned by Project Manifest."
+avoid = ["hardcoded workflow", "static stage enum"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Lifecycle Phase"
+definition = "Named project stage within a Lifecycle Template defining allowed transitions and entry or exit rules."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Current or target phase in the Lifecycle state dimension."
+avoid = ["workflow status", "ticket column"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Lifecycle Gate"
+definition = "Precondition, deliverable rule, or Approval Gate checked before AIKYA commits a Lifecycle Phase transition."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Automated transition validation inside aikya-domain."
+avoid = ["manual checklist blocker"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Work Item"
+definition = "Typed tracked unit (requirement, epic, issue, task, or defect) in the Work-Item state dimension."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Structured work entity stored in Project Database and linked in a Dependency Graph."
+avoid = ["todo note", "markdown ticket blob"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Dependency Graph"
+definition = "Directed acyclic graph of Work Item blocking edges validated against cycles before persistence."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Pure domain DAG invariant check in aikya-domain."
+avoid = ["cyclic dependency list"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Milestone"
+definition = "Tracked checkpoint grouping Deliverables and Work Items with progress computed from linked completion and evidence."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Milestone entity in the Milestone and Deliverable state dimension."
+avoid = ["manual percent bar"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Deliverable"
+definition = "Concrete artifact or output attached to a Milestone or Lifecycle Gate with verifiable evidence."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Deliverable entity in the Milestone and Deliverable state dimension."
+avoid = ["unverified checkbox"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Workflow Execution"
+definition = "Recorded invocation of a command or Toolchain Adapter storing toolchain name, exit code, duration, and timestamp."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Execution telemetry in the Workflow Execution state dimension."
+avoid = ["background job state"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Approval Gate"
+definition = "Explicit decision record authorizing a guarded Lifecycle Phase transition or protected project operation."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Approval state dimension record written atomically with an Audit Log entry."
+avoid = ["implicit auto-approval"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Audit Log"
+definition = "Append-only SQLite table recording every state mutation inside the same transaction as the change."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Immutable historical trail inside Project Database."
+avoid = ["mutable history file"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Toolchain Adapter"
+definition = "Adapter trait implementation mapping a language ecosystem (Rust, Zig, Go, C or C++, Python) to native commands."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Language toolchain abstraction in aikya-adapters."
+avoid = ["hardcoded shell string"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Process Runner"
+definition = "Synchronous subprocess runner passing explicit argument vectors and controlled environments with zero shell interpolation."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Safe subprocess boundary in aikya-adapters."
+avoid = ["sh -c wrapper"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Capability Probe"
+definition = "Bounded read-only executable and version check reporting tool availability without running untrusted repository code."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "Health and diagnostic probing in doctor and adapters."
+avoid = ["passive hook runner"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[domain_terms]]
+term = "Export Artifact"
+definition = "Generated Markdown or JSONL output produced strictly on explicit aikya export or aikya doc render requests."
+part_of_speech = "Noun"
+subject_field = "AIKYA"
+ste_category = "N19"
+permitted_use = "On-demand output replacing automatic repository file generation."
+avoid = ["auto-generated status file"]
+source = "docs/adr/0005-minimal-footprint-and-lifecycle-engine.md"
+review_status = "PARTIALLY REVIEWED"
+
+# ---------------------------------------------------------------------------
+# Technical Nouns: Software Engineering, Linux/Unix, Rust, SQLite, Nix
+# ---------------------------------------------------------------------------
+
+[[technical_nouns]]
+term = "Command-line interface"
+abbreviation = "CLI"
+definition = "Interface that accepts process commands and arguments."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "User or process entry point."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Subcommand"
+abbreviation = ""
+definition = "Named action keyword passed to a Command-line interface."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "CLI command tree routing."
+source = "aikya-cli"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Exit code"
+abbreviation = ""
+definition = "Integer status returned to a parent process when a program ends."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Documented process termination status."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Process"
+abbreviation = ""
+definition = "Running instance of a program."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Operating system process and lifetime."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Process ID"
+abbreviation = "PID"
+definition = "Number that identifies a process in its PID namespace."
+part_of_speech = "Noun"
+subject_field = "Linux"
+ste_category = "N19"
+permitted_use = "Use with namespace and lifetime checks."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Unix socket"
+abbreviation = ""
+definition = "Local socket with a Unix filesystem or abstract address."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Tmux or Neovim IPC endpoint."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Inter-process communication"
+abbreviation = "IPC"
+definition = "Method for separate processes to exchange data."
+part_of_speech = "Noun"
+subject_field = "Computer science"
+ste_category = "N19"
+permitted_use = "Local socket or RPC exchanges."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Remote procedure call"
+abbreviation = "RPC"
+definition = "Interface requesting an operation on another process."
+part_of_speech = "Noun"
+subject_field = "Computer science"
+ste_category = "N19"
+permitted_use = "Neovim MessagePack operation."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Argument vector"
+abbreviation = "argv"
+definition = "Ordered argument values supplied directly to a program."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Native process execution boundary without shell expansion."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Standard input"
+abbreviation = "stdin"
+definition = "Default input stream read by a process."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Process stream routing."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Standard output"
+abbreviation = "stdout"
+definition = "Default output stream written by a process for command results."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Structured JSON, TSV, or human command results."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Standard error"
+abbreviation = "stderr"
+definition = "Default output stream written by a process for diagnostic messages."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "Human errors and warnings kept separate from stdout."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Environment variable"
+abbreviation = ""
+definition = "Named string value inherited by a process from its parent environment."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "XDG paths, Origin Pane identifiers, and SSH guards."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "XDG base directory"
+abbreviation = "XDG"
+definition = "Standard user directory variable separating configuration, state, cache, and runtime files."
+part_of_speech = "Noun"
+subject_field = "Linux"
+ste_category = "N19"
+permitted_use = "XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_CACHE_HOME, and XDG_RUNTIME_DIR paths."
+source = "XDG Base Directory Specification"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Symbolic link"
+abbreviation = ""
+definition = "Filesystem entry that refers to another path."
+part_of_speech = "Noun"
+subject_field = "Linux"
+ste_category = "N19"
+permitted_use = "Path resolution, O_NOFOLLOW verification, or Nix store linking."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "File lock"
+abbreviation = ""
+definition = "Advisory kernel lock on an open file descriptor serializing concurrent writers."
+part_of_speech = "Noun"
+subject_field = "Linux"
+ste_category = "N19"
+permitted_use = "flock synchronization on sync.lock and editor runtime locks."
+source = "Linux flock"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Signal"
+abbreviation = ""
+definition = "Asynchronous kernel notification sent to a process."
+part_of_speech = "Noun"
+subject_field = "Unix"
+ste_category = "N19"
+permitted_use = "SIGUSR1 theme reloads and SIGINT cancellation forwarding."
+source = "POSIX definitions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Worktree"
+abbreviation = ""
+definition = "Git working directory associated with a repository."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Main or linked Git checkout root."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Cargo package"
+abbreviation = ""
+definition = "Rust project unit that Cargo builds."
+part_of_speech = "Noun"
+subject_field = "Rust"
+ste_category = "N19"
+permitted_use = "Individual crate manifest and build scope."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Cargo workspace"
+abbreviation = ""
+definition = "Collection of Cargo packages sharing one Cargo.lock and output directory."
+part_of_speech = "Noun"
+subject_field = "Rust"
+ste_category = "N19"
+permitted_use = "Root workspace coordinating aikya-domain, aikya-store, aikya-adapters, and aikya-cli."
+source = "Cargo Reference"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Crate"
+abbreviation = ""
+definition = "Rust compilation unit defining a library or binary."
+part_of_speech = "Noun"
+subject_field = "Rust"
+ste_category = "N19"
+permitted_use = "Rust module boundary across domain, store, adapters, and CLI."
+source = "Rust Reference"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Trait"
+abbreviation = ""
+definition = "Rust interface defining shared behavior across concrete types."
+part_of_speech = "Noun"
+subject_field = "Rust"
+ste_category = "N19"
+permitted_use = "Adapter and store boundary abstractions."
+source = "Rust Reference"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "SQLite database"
+abbreviation = ""
+definition = "Embedded serverless relational database stored in a single local file."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Embedded rusqlite storage without a background daemon."
+source = "SQLite Documentation"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Write-ahead log"
+abbreviation = "WAL"
+definition = "SQLite journaling mode storing pending page changes in a companion log for concurrent readers."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "PRAGMA journal_mode = WAL configuration for Project Database."
+source = "SQLite WAL Documentation"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Foreign key"
+abbreviation = ""
+definition = "Relational constraint enforcing referential integrity between database tables."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "PRAGMA foreign_keys = ON enforcement in aikya-store."
+source = "SQLite Foreign Keys"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Full-text search"
+abbreviation = "FTS5"
+definition = "SQLite virtual table module indexing text columns for fast local query matching."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Local work-item and artifact search in Project Database."
+source = "SQLite FTS5"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Transaction"
+abbreviation = ""
+definition = "Atomic sequence of database reads and writes committed or rolled back together."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Atomic state mutation paired with Audit Log insertion."
+source = "SQLite Transactions"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Schema"
+abbreviation = ""
+definition = "Versioned structural definition of tables, columns, keys, or configuration documents."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "SQLite DDL migrations and TOML or JSON validation."
+source = "SQLite Schema"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "TOML"
+abbreviation = "TOML"
+definition = "Human-readable key-value configuration format with strict types and tables."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Project Manifest, Lifecycle Template, and Keybinding Registry format."
+source = "TOML Specification"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "JSONL"
+abbreviation = "JSONL"
+definition = "Line-delimited JSON record format with one JSON object per line."
+part_of_speech = "Noun"
+subject_field = "Software engineering"
+ste_category = "N19"
+permitted_use = "Explicit project export and import format."
+source = "JSON Lines"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Nix flake"
+abbreviation = ""
+definition = "Nix project with declared inputs, locked revisions, and typed outputs."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Reproducible package, module, devShell, template, and check interface."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Derivation"
+abbreviation = ""
+definition = "Nix description of an immutable build action and its dependencies."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Package, configuration wrapper, or check build output."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Home Manager generation"
+abbreviation = ""
+definition = "Versioned result of a Home Manager user environment activation."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Declarative activation and generation rollback."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Nixpkgs"
+abbreviation = ""
+definition = "Pinned package and library collection used by Nix builds and modules."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Flake input supplying toolchains and system dependencies."
+source = "Nixpkgs Manual"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Nix store"
+abbreviation = ""
+definition = "Immutable content-addressed filesystem directory (/nix/store) managed by Nix."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Read-only storage for derivations and static configurations."
+source = "Nix Manual"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Overlay"
+abbreviation = ""
+definition = "Nixpkgs extension function exposing or overriding packages in a package set."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Exposing pkgs.aikya through overlays.default."
+source = "Nixpkgs Manual"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Development shell"
+abbreviation = "devShell"
+definition = "Reproducible Nix environment providing build tools, compilers, and linters."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Contributor environment exposed by devShells.default."
+source = "Nix Manual"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Closure"
+abbreviation = ""
+definition = "Complete set of Nix store paths referenced directly or indirectly by a derivation."
+part_of_speech = "Noun"
+subject_field = "Nix"
+ste_category = "N19"
+permitted_use = "Inspecting runtime dependencies of minimal and optional profiles."
+source = "Nix Manual"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Kubeconfig"
+abbreviation = ""
+definition = "File that specifies Kubernetes clusters, users, and contexts."
+part_of_speech = "Noun"
+subject_field = "Platform engineering"
+ste_category = "N19"
+permitted_use = "Selection metadata excluding credential values."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Namespace"
+abbreviation = ""
+definition = "Kubernetes resource group within a cluster."
+part_of_speech = "Noun"
+subject_field = "Platform engineering"
+ste_category = "N19"
+permitted_use = "Resource scope in platform engineering workflows."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Domain Name System"
+abbreviation = "DNS"
+definition = "Network system for domain names and associated records."
+part_of_speech = "Noun"
+subject_field = "Network engineering"
+ste_category = "N19"
+permitted_use = "Explicit DNS queries and diagnostics."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Uniform Resource Identifier"
+abbreviation = "URI"
+definition = "Identifier for a resource under a URI scheme."
+part_of_speech = "Noun"
+subject_field = "Network engineering"
+ste_category = "N19"
+permitted_use = "Note and handler identifiers such as obsidian://."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Authentication"
+abbreviation = ""
+definition = "Check of a claimed identity."
+part_of_speech = "Noun"
+subject_field = "Information security"
+ste_category = "N19"
+permitted_use = "Identity verification only."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Test fixture"
+abbreviation = ""
+definition = "Controlled input and state for an automated test."
+part_of_speech = "Noun"
+subject_field = "Software testing"
+ste_category = "N7"
+permitted_use = "Repeatable engineering tests."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_nouns]]
+term = "Acceptance test"
+abbreviation = ""
+definition = "Test that checks a specified acceptance criterion."
+part_of_speech = "Noun"
+subject_field = "Software testing"
+ste_category = "N15"
+permitted_use = "Verification records and release gates."
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+# ---------------------------------------------------------------------------
+# Technical Verbs: Software Engineering, Linux, Rust, SQLite, Nix
+# ---------------------------------------------------------------------------
+
+[[technical_verbs]]
+term = "Debug"
+definition = "Examine a program with debugger operations."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Program diagnosis with debugger operations."
+permitted_forms = ["debug", "debugs", "debugged", "debugging"]
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_verbs]]
+term = "Format"
+definition = "Apply a defined representation to source or data."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Formatter operations on source files or output records."
+permitted_forms = ["format", "formats", "formatted", "formatting"]
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_verbs]]
+term = "Encrypt"
+definition = "Use a cryptographic process to change plaintext into ciphertext."
+part_of_speech = "Verb"
+subject_field = "Information security"
+ste_category = "V2b"
+permitted_use = "Data encryption operations only."
+permitted_forms = ["encrypt", "encrypts", "encrypted", "encrypting"]
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_verbs]]
+term = "Validate"
+definition = "Check application data against a defined specification."
+part_of_speech = "Verb"
+subject_field = "Software testing"
+ste_category = "V2b"
+permitted_use = "Schema, configuration, and application input validation."
+permitted_forms = ["validate", "validates", "validated", "validating"]
+source = "docs/audit/documentation.md"
+review_status = "PARTIALLY REVIEWED"
+
+[[technical_verbs]]
+term = "Canonicalize"
+definition = "Resolve a filesystem path to its single physical path without symlinks or relative segments."
+part_of_speech = "Verb"
+subject_field = "Unix"
+ste_category = "V2b"
+permitted_use = "Path resolution for Session Identity and Worktree Identity."
+permitted_forms = ["canonicalize", "canonicalizes", "canonicalized", "canonicalizing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Commit"
+definition = "Finalize a database transaction or record staged changes into Git history."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "SQLite transactions and Git commits."
+permitted_forms = ["commit", "commits", "committed", "committing"]
+source = "SQLite and Git"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Compile"
+definition = "Translate Rust or native source code into executable artifacts."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Cargo, Zig, Go, and C or C++ build steps."
+permitted_forms = ["compile", "compiles", "compiled", "compiling"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Export"
+definition = "Write structured project data from Project Database to an Export Artifact on explicit request."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Explicit aikya export operations."
+permitted_forms = ["export", "exports", "exported", "exporting"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Hash"
+definition = "Compute a deterministic cryptographic digest over bytes or canonical paths."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "SHA-256 preimage verification and Session Identity derivation."
+permitted_forms = ["hash", "hashes", "hashed", "hashing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Import"
+definition = "Load validated records from an Export Artifact or external module into Project Database or Nix."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Explicit aikya import operations and Nix module imports."
+permitted_forms = ["import", "imports", "imported", "importing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Lint"
+definition = "Analyze source code or configuration files statically for style or correctness warnings."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Clippy, ruff, shellcheck, and static check workflows."
+permitted_forms = ["lint", "lints", "linted", "linting"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Lock"
+definition = "Acquire an exclusive kernel File lock or pin dependency revisions in a lockfile."
+part_of_speech = "Verb"
+subject_field = "Unix"
+ste_category = "V2c"
+permitted_use = "flock serialization and Cargo.lock or flake.lock pinning."
+permitted_forms = ["lock", "locks", "locked", "locking"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Migrate"
+definition = "Upgrade a database Schema or Lifecycle Template version explicitly with recorded validation."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Explicit database schema and template version upgrades."
+permitted_forms = ["migrate", "migrates", "migrated", "migrating"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Parse"
+definition = "Analyze raw bytes or text into validated structured data types."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "TOML, JSON, CLI argument, and shlex parsing."
+permitted_forms = ["parse", "parses", "parsed", "parsing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Probe"
+definition = "Inspect a live socket, process lineage, or tool binary without modifying state."
+part_of_speech = "Verb"
+subject_field = "Linux"
+ste_category = "V2c"
+permitted_use = "probe-pid verification and doctor capability checks."
+permitted_forms = ["probe", "probes", "probed", "probing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Render"
+definition = "Generate formatted Markdown, documentation, or UI output from stored state on explicit request."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "aikya doc render and theme template generation."
+permitted_forms = ["render", "renders", "rendered", "rendering"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+[[technical_verbs]]
+term = "Serialize"
+definition = "Convert typed in-memory structures into TOML, JSON, JSONL, or TSV bytes."
+part_of_speech = "Verb"
+subject_field = "Software engineering"
+ste_category = "V2c"
+permitted_use = "Output encoding and export generation."
+permitted_forms = ["serialize", "serializes", "serialized", "serializing"]
+source = "AIKYA domain"
+review_status = "NOT REVIEWED"
+
+# ---------------------------------------------------------------------------
+# Disallowed Synonyms and Style Substitutions
+# ---------------------------------------------------------------------------
+
+[[avoid_rules]]
+disallowed = "fallback workspace"
+preferred = "Runway"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "scratch session"
+preferred = "Runway"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "home project"
+preferred = "Runway"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "global editor"
+preferred = "Managed Editor"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "active-pane nvim"
+preferred = "Managed Editor"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "shared server"
+preferred = "Managed Editor"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "raw folder name"
+preferred = "Session Identity"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "tmux session label"
+preferred = "Session Identity"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "repo-level session"
+preferred = "Worktree Identity"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "branch-only tag"
+preferred = "Worktree Identity"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "current pane"
+preferred = "Origin Pane"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "active pane"
+preferred = "Origin Pane"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "in-place config rewrite"
+preferred = "Runtime Theme State"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "symlinked theme"
+preferred = "Runtime Theme State"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "ad-hoc .bak files"
+preferred = "Backup Manifest"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "Stow package"
+preferred = "Managed Layer"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "multi-owner config"
+preferred = "Managed Layer"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "auto-activated workspace"
+preferred = "Untrusted Repository"
+reason = "GLOSSARY.md canonical term."
+
+[[avoid_rules]]
+disallowed = "manual markdown table"
+preferred = "Keybinding Registry"
+reason = "GLOSSARY.md canonical term."
