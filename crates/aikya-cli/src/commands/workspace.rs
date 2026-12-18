@@ -522,9 +522,11 @@ fn non_empty_env_path(key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{test_env_lock, TestScopedEnv};
 
     #[test]
     fn ssh_guard_refuses_unconfirmed_external_attach_and_allows_yes() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
         assert!(enforce_ssh_attach_guard(true, true).is_ok());
         if std::env::var_os("TMUX").is_none_or(|v| v.is_empty()) {
             assert!(matches!(
@@ -537,7 +539,9 @@ mod tests {
 
     #[test]
     fn workspace_detect_and_restore_dry_run_do_not_execute_untrusted_files() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::Builder::new().prefix("ak-ws-cli-").tempdir().unwrap();
+        let _home = TestScopedEnv::set("HOME", tmp.path());
         let proj = tmp.path().join("rust-proj");
         let sub = proj.join("src");
         fs::create_dir_all(&sub).unwrap();
@@ -559,6 +563,7 @@ mod tests {
 
     #[test]
     fn close_requires_yes_flag() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
         let args = WorkspaceArgs {
             command: WorkspaceCommand::Close {
                 session: "demo".to_string(),

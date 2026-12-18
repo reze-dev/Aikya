@@ -187,9 +187,16 @@ fn non_empty_env_path(key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{test_env_lock, TestScopedEnv};
 
     #[test]
     fn editor_open_rejects_line_on_multiple_files_and_exit3_when_absent() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::Builder::new().prefix("ak-ed-cli-").tempdir().unwrap();
+        let rt = tmp.path().join("rt");
+        fs::create_dir_all(&rt).unwrap();
+        let _home = TestScopedEnv::set("HOME", tmp.path());
+        let _xdg_rt = TestScopedEnv::set("XDG_RUNTIME_DIR", &rt);
         let multi_err = handle(
             EditorArgs {
                 command: EditorCommand::Open {

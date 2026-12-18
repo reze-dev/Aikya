@@ -325,10 +325,22 @@ fn non_empty_env_path(key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{test_env_lock, TestScopedEnv};
 
     #[test]
     fn doctor_runs_non_mutating_on_plain_temp_dir() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::Builder::new().prefix("ak-doc-cli-").tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let cfg = tmp.path().join("cfg");
+        let rt = tmp.path().join("rt");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&cfg).unwrap();
+        fs::create_dir_all(&rt).unwrap();
+        let _home = TestScopedEnv::set("HOME", tmp.path());
+        let _xdg_state = TestScopedEnv::set("XDG_STATE_HOME", &state);
+        let _xdg_cfg = TestScopedEnv::set("XDG_CONFIG_HOME", &cfg);
+        let _xdg_rt = TestScopedEnv::set("XDG_RUNTIME_DIR", &rt);
         handle(DoctorArgs { strict: false }, Some(tmp.path()), OutputMode::Quiet).unwrap();
         assert!(!tmp.path().join(".aikya.db").exists());
         assert!(!tmp.path().join(".aikya.toml").exists());

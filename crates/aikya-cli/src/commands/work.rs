@@ -492,6 +492,7 @@ fn non_empty_env_path(key: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{test_env_lock, TestScopedEnv};
     use aikya_domain::{Manifest, Priority, WorkItemKind};
     use aikya_store::ProjectStore;
     use std::process::Command;
@@ -516,7 +517,11 @@ mod tests {
 
     #[test]
     fn work_start_and_finish_manage_worktree_and_refuse_dirty_finish() {
+        let _guard = test_env_lock().lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::Builder::new().prefix("ak-work-").tempdir().unwrap();
+        let state_dir = tmp.path().join("state");
+        fs::create_dir_all(&state_dir).unwrap();
+        let _xdg_state = TestScopedEnv::set("XDG_STATE_HOME", &state_dir);
         let repo = tmp.path().join("repo");
         fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-b", "main"]);
