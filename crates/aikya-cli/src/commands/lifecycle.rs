@@ -858,6 +858,11 @@ mod tests {
 
     #[test]
     fn lifecycle_subcommands_cover_status_rollback_reopen_migrate_and_pin_mismatch() {
+        let _guard = crate::commands::test_env_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let state_dir = tempdir().unwrap();
+        let _xdg = crate::commands::TestScopedEnv::set("XDG_STATE_HOME", state_dir.path());
         let (_dir, root) = setup_minimal_project();
 
         for mode in [OutputMode::Human, OutputMode::Tsv, OutputMode::Quiet, OutputMode::Json] {
