@@ -429,7 +429,7 @@ impl ManagedEditorMeta {
         )
     }
 
-    /// Read `$session_dir/meta` safely (rejecting symlinks or wrong ownership; returning `None` if absent).
+    /// Read `$session_dir/meta` safely without following symlinks or accepting foreign owners. Return `None` when absent.
     pub fn read_verified(meta_path: &Path, uid: u32) -> AdapterResult<Option<Self>> {
         let lstat = match fs::symlink_metadata(meta_path) {
             Ok(m) => m,
