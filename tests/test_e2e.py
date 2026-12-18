@@ -444,10 +444,10 @@ class TestAikyaEndToEnd15Scenarios(unittest.TestCase):
         subprocess.run(["zoxide", "add", str(proj_a)], env=env_z, check=True, timeout=5)
         subprocess.run(["zoxide", "add", str(zox_extra)], env=env_z, check=True, timeout=5)
 
-        db_path = self.paths["data"] / "zoxide" / "db.zo"
-        self.assertTrue(db_path.is_file())
-        pre_sha = _sha256(db_path)
-        pre_mtime = db_path.stat().st_mtime_ns
+        zo_dir = self.paths["data"] / "zoxide"
+        zo_files = sorted(p for p in zo_dir.rglob("*") if p.is_file())
+        self.assertTrue(zo_files, f"Expected zoxide database file in {zo_dir}")
+        pre_snaps = {p.relative_to(zo_dir).as_posix(): _sha256(p) for p in zo_files}
 
         subprocess.run([str(self._scripts() / "sessionizer"), "--refresh"], env=env_z, check=True, timeout=10)
         res = subprocess.run(
@@ -471,7 +471,11 @@ class TestAikyaEndToEnd15Scenarios(unittest.TestCase):
         self.assertLess(idx_proj, idx_zox)
 
         # DB contents untouched
-        self.assertEqual(_sha256(db_path), pre_sha)
+        after_snaps = {
+            p.relative_to(zo_dir).as_posix(): _sha256(p)
+            for p in sorted(p for p in zo_dir.rglob("*") if p.is_file())
+        }
+        self.assertEqual(after_snaps, pre_snaps)
 
     # ------------------------------------------------------------------
     # Scenario 4: Multi-project isolation

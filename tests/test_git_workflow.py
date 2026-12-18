@@ -132,6 +132,33 @@ def _run_tv_shell(script: str, cwd: Path, env: dict[str, str]) -> subprocess.Com
     )
 
 
+def _clean_bin_without(dest: Path, excluded: set[str], env_path: str) -> Path:
+    """Populate a clean bin directory from PATH entries while hiding excluded tools."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for raw_dir in env_path.split(os.pathsep):
+        if not raw_dir:
+            continue
+        pdir = Path(raw_dir)
+        if not pdir.is_dir():
+            continue
+        try:
+            entries = sorted(pdir.iterdir())
+        except OSError:
+            continue
+        for exe in entries:
+            if exe.name in excluded:
+                continue
+            target = dest / exe.name
+            if target.exists() or target.is_symlink():
+                continue
+            try:
+                if exe.is_file() and os.access(exe, os.X_OK):
+                    target.symlink_to(exe)
+            except OSError:
+                pass
+    return dest
+
+
 def _kill_tmux(socket_name: str, env: dict[str, str]) -> None:
     c_env = env.copy()
     c_env.pop("TMUX", None)
@@ -337,22 +364,40 @@ class TestTelevisionGitChannels(unittest.TestCase):
         before_main = _repo_snapshot(self.main_wt, self.env)
         before_wt = _repo_snapshot(self.linked_wt, self.env)
 
-        # 1. git-status source & delta/difft previews (including special filenames)
+        # 1. git-status source & delta/difft previews + opaque ID resolution (D-03)
         st_cfg = tomllib.loads((TV_CABLE / "git-status.toml").read_text(encoding="utf-8"))
         st_res = _run_tv_shell(st_cfg["source"]["command"], self.main_wt, self.env)
         self.assertEqual(st_res.returncode, 0, st_res.stderr)
-        lines = st_res.stdout.splitlines()
-        paths = [ln.split("\t", 1)[1] for ln in lines if "\t" in ln]
-        self.assertIn("tracked.txt", paths)
-        self.assertIn("staged.txt", paths)
-        self.assertIn("file with spaces.txt", paths)
-        self.assertIn("-leading-dash.txt", paths)
-        self.assertIn("café.txt", paths)
+        lines = [ln for ln in st_res.stdout.splitlines() if ln.strip()]
+        parsed_rows: dict[str, tuple[str, str]] = {}
+        for ln in lines:
+            parts = ln.split("\t", 2)
+            self.assertEqual(len(parts), 3, f"expected 3-column D-03 output, got: {ln!r}")
+            row_id, row_xy, row_display_path = parts
+            self.assertRegex(row_id, r"^\d+$")
+            parsed_rows[row_display_path] = (row_id, row_xy)
+
+        expected_files = ("tracked.txt", "staged.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt")
+        for target_file in expected_files:
+            self.assertIn(target_file, parsed_rows, f"{target_file} missing from {list(parsed_rows)}")
+
+        # Resolve opaque IDs back to exact NUL-terminated repository paths via aikya-tv
+        aikya_tv = REPO_ROOT / "tmux" / "scripts" / "aikya-tv"
+        for target_file in ("tracked.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt"):
+            row_id, _ = parsed_rows[target_file]
+            res_p = subprocess.run(
+                [str(aikya_tv), "git-status-resolve", row_id],
+                cwd=self.main_wt,
+                env=self.env,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(res_p.stdout, f"{self.main_wt / target_file}\0".encode("utf-8"))
 
         for preview_entry in st_cfg["preview"]["command"]:
             for target_file in ("tracked.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt"):
-                st_code = "??" if target_file != "tracked.txt" else " M"
-                cmd = preview_entry["run"].replace("{split:\\t:1}", target_file).replace("{split:\\t:0}", st_code)
+                row_id, _ = parsed_rows[target_file]
+                cmd = preview_entry["run"].replace("{split:\\t:0}", row_id)
                 pr = _run_tv_shell(cmd, self.main_wt, self.env)
                 self.assertEqual(pr.returncode, 0, f"{preview_entry['name']} failed on {target_file}: {pr.stderr}")
                 self.assertTrue(pr.stdout.strip(), f"empty preview for {target_file}")
@@ -524,26 +569,8 @@ class TestGitWorkbenchAndTmuxIntegration(unittest.TestCase):
             self.assertIn("main dirty", (self.main_wt / "tracked.txt").read_text(encoding="utf-8"))
 
         # 2. discard cancels when confirmation != DISCARD (run with a minimal bin dir hiding fzf)
-        no_fzf_bin = self.tmp / "nofzf-bin"
-        no_fzf_bin.mkdir()
-        for tool in ("git", "bash", "realpath", "basename", "dirname", "awk", "grep", "cat", "head", "cut"):
-            p = shutil.which(tool)
-            if p:
-                (no_fzf_bin / tool).symlink_to(p)
-        no_fzf_env = {**self.env, "PATH": f"{no_fzf_bin}:/usr/bin:/bin"}
-        # Only hide fzf by placing a non-executable shim or filtering PATH dirs containing fzf:
-        # Since /usr/bin contains fzf, create a clean bin dir with required core tools excluding fzf
-        clean_bin = self.tmp / "clean-bin"
-        clean_bin.mkdir()
-        for exe in Path("/usr/bin").iterdir():
-            if exe.name in ("fzf", "tv"):
-                continue
-            if os.access(exe, os.X_OK):
-                try:
-                    (clean_bin / exe.name).symlink_to(exe)
-                except OSError:
-                    pass
-        no_fzf_env["PATH"] = str(clean_bin)
+        clean_bin = _clean_bin_without(self.tmp / "clean-bin", {"fzf", "tv"}, self.env["PATH"])
+        no_fzf_env = {**self.env, "PATH": str(clean_bin)}
 
         # Pick item 1 (tracked.txt), then type wrong confirmation "discard"
         r_disc_cancel = subprocess.run(
@@ -726,16 +753,7 @@ class TestGitWorkbenchAndTmuxIntegration(unittest.TestCase):
         _init_repo(evil_repo, self.env)
         (evil_repo / "tracked.txt").write_text("line1\nevil preview edit\n", encoding="utf-8")
 
-        stub_bin = self.tmp / "fzf-stub-bin"
-        stub_bin.mkdir()
-        for exe in Path("/usr/bin").iterdir():
-            if exe.name in ("fzf", "tv"):
-                continue
-            if os.access(exe, os.X_OK):
-                try:
-                    (stub_bin / exe.name).symlink_to(exe)
-                except OSError:
-                    pass
+        stub_bin = _clean_bin_without(self.tmp / "fzf-stub-bin", {"fzf", "tv"}, self.env["PATH"])
 
         log_path = self.tmp / "fzf_calls.json"
         fzf_stub = stub_bin / "fzf"
@@ -774,7 +792,7 @@ class TestGitWorkbenchAndTmuxIntegration(unittest.TestCase):
         )
         os.chmod(fzf_stub, 0o755)
 
-        fish_env = {**self.env, "PATH": str(stub_bin), "SHELL": "/usr/bin/fish"}
+        fish_env = {**self.env, "PATH": str(stub_bin), "SHELL": shutil.which("fish") or "/usr/bin/fish"}
         fish_env.pop("BAT_THEME", None)
 
         for action in ("status", "stage"):
@@ -812,16 +830,7 @@ class TestGitWorkbenchAndTmuxIntegration(unittest.TestCase):
         for name in nasty_names:
             (repo / name).write_text("payload\n", encoding="utf-8")
 
-        stub_bin = self.tmp / "stage-stub-bin"
-        stub_bin.mkdir()
-        for exe in Path("/usr/bin").iterdir():
-            if exe.name in ("fzf", "tv"):
-                continue
-            if os.access(exe, os.X_OK):
-                try:
-                    (stub_bin / exe.name).symlink_to(exe)
-                except OSError:
-                    pass
+        stub_bin = _clean_bin_without(self.tmp / "stage-stub-bin", {"fzf", "tv"}, self.env["PATH"])
         fzf_stub = stub_bin / "fzf"
         fzf_stub.write_text("#!/bin/sh\nexec cat\n", encoding="utf-8")
         os.chmod(fzf_stub, 0o755)
