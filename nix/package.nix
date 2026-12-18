@@ -49,7 +49,9 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     installShellCompletion --cmd aikya \
       --fish <($out/bin/aikya completion fish) \
-      --bash <($out/bin/aikya completion bash)
+      --bash <($out/bin/aikya completion bash) \
+      --zsh <($out/bin/aikya completion zsh) \
+      --zsh <($out/bin/aikya completion zsh)
 
     mkdir -p $out/share/aikya
     for dir in tmux fish television kitty superfile bat btop glow k9s tealdeer git templates registry scripts; do

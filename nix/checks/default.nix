@@ -214,12 +214,20 @@ in
           fish -N -n "$f"
         done
 
-        for s in "${src}/tmux/scripts/"* "${src}/kitty/kitty-shell"; do
+        for s in "${src}/tmux/scripts/"* "${src}/kitty/kitty-shell" "${src}/tmux/ssh-window"; do
           case "$s" in
             *.lua) ;;
             *) bash -n "$s" ;;
           esac
         done
+
+        test -s "${corePkg}/share/fish/vendor_completions.d/aikya.fish"
+        test -s "${corePkg}/share/bash-completion/completions/aikya.bash"
+        test -s "${corePkg}/share/zsh/site-functions/_aikya"
+        test -x "${corePkg}/share/aikya/tmux/scripts/aikya-hub"
+        test -x "${corePkg}/share/aikya/tmux/scripts/aikya-tv"
+        test -f "${corePkg}/share/aikya/tmux/themes/active.theme"
+        test -f "${corePkg}/share/aikya/television/cable/aikya-issues.toml"
 
         # Host-agnostic check on flake.nix and nix/ (no hardcoded home paths)
         _home_pat="/""home/"
@@ -248,6 +256,15 @@ in
         jq -e '.profile == "dev" and .editor.nvf_parity == true and .editor.app_name == "aikya-nvim"' "$out/dev-config.json" >/dev/null
         grep -q 'themes/light.conf' "$out/static-active.theme"
         grep -q 'rosepine-dawn' "$out/static-nvim-state"
+
+        # Verify Fish/Bash/Zsh completions & staged Lane 4 runtime artifacts in core package
+        test -s "${corePkg}/share/fish/vendor_completions.d/aikya.fish"
+        test -s "${corePkg}/share/bash-completion/completions/aikya.bash"
+        test -s "${corePkg}/share/zsh/site-functions/_aikya"
+        test -x "${corePkg}/share/aikya/tmux/scripts/aikya-hub"
+        test -x "${corePkg}/share/aikya/tmux/scripts/aikya-tv"
+        test -f "${corePkg}/share/aikya/television/cable/aikya-issues.toml"
+        test -f "${corePkg}/share/aikya/tmux/themes/active.theme"
       '';
 
   nvf-smoke =
