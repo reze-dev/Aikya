@@ -563,9 +563,20 @@ class TestWorktreeAndZoxideIsolation(unittest.TestCase):
             subprocess.run(["zoxide", "add", str(proj_a)], env=env, check=True)
             subprocess.run(["zoxide", "add", str(frecent_only)], env=env, check=True)
 
-            db_path = zo_dir / "db.zo"
-            self.assertTrue(db_path.is_file(), "Expected isolated zoxide db.zo to exist")
-            before_sha = _sha256(db_path)
+            # D-17: snapshot actual zoxide data directory files rather than hardcoding private db.zo
+            zo_files = sorted(p for p in zo_dir.rglob("*") if p.is_file())
+            self.assertTrue(zo_files, f"Expected zoxide database file in {zo_dir}")
+            before_snaps = {p.relative_to(zo_dir).as_posix(): _sha256(p) for p in zo_files}
+
+            zo_query = subprocess.run(
+                ["zoxide", "query", "-l"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.splitlines()
+            self.assertIn(str(proj_a.resolve()), zo_query)
+            self.assertIn(str(frecent_only.resolve()), zo_query)
 
             env["TMUX_PROJECT_DIRS"] = str(proj_root)
             r = subprocess.run(
@@ -589,7 +600,11 @@ class TestWorktreeAndZoxideIsolation(unittest.TestCase):
                 lines.index(zo_only_line),
                 "Zoxide frecent dirs must appear after discovered project roots",
             )
-            self.assertEqual(_sha256(db_path), before_sha, "sessionizer --list must not mutate zoxide db.zo")
+            after_snaps = {
+                p.relative_to(zo_dir).as_posix(): _sha256(p)
+                for p in sorted(p for p in zo_dir.rglob("*") if p.is_file())
+            }
+            self.assertEqual(after_snaps, before_snaps, "sessionizer --list must not mutate zoxide data directory")
 
 
 class TestRhelPortabilityAndSshIsolation(unittest.TestCase):
