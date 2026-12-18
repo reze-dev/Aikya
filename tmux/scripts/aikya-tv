@@ -1,0 +1,961 @@
+#!/usr/bin/env bash
+# aikya-tv · Safe NUL-framed source, preview, action, and ID-resolver helper for Television cables.
+#
+# Eliminates D-02, D-03, and D-04 defects:
+#   - git-status: `git status --porcelain=v1 -z -uall` + opaque integer IDs (never parses ` -> `).
+#   - code:       `rg -0` / `grep -rnZ` + opaque integer IDs preserving path, line, and column.
+#   - files/dirs: `fd -0` / `find -print0` + opaque integer IDs (no `{}` interpolation in `sh -c`).
+#   - aikya-*:    queries `aikya --json` / `--tsv` and degrades gracefully when absent/uninitialized.
+set -euo pipefail
+
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ ! -r "$CONF/scripts/_integration.sh" ]]; then
+  _self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+  if [[ -n "$_self_dir" && -r "$_self_dir/_integration.sh" ]]; then
+    CONF="$(cd -- "$_self_dir/.." 2>/dev/null && pwd)"
+  fi
+fi
+# shellcheck source=/dev/null
+. "$CONF/scripts/_integration.sh"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+note() { printf 'aikya-tv: %s\n' "$*" >&2; }
+
+escape_display() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
+
+origin_pane() {
+  local p="${TMUX_ORIGIN_PANE:-${PALETTE_PANE:-}}"
+  if [[ -z "$p" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
+    p="$TMUX_PANE"
+  fi
+  if [[ "$p" =~ ^%[0-9]+$ ]]; then
+    printf '%s' "$p"
+  fi
+}
+
+# Route files to Managed Editor (aikya editor open -> scripts/editor -> local nvim).
+# Never passes --create from discovery pickers (D-02).
+route_editor() {
+  local line="" col=""
+  while (($#)); do
+    case "$1" in
+      --line) line="${2:-}"; shift 2 ;;
+      --column) col="${2:-}"; shift 2 ;;
+      --) shift; break ;;
+      *) break ;;
+    esac
+  done
+  (($#)) || return 0
+
+  local pane rc=0
+  pane="$(origin_pane)"
+
+  if have aikya; then
+    local -a args=(editor open)
+    [[ -n "$pane" ]] && args+=(--pane "$pane")
+    [[ "$line" =~ ^[1-9][0-9]*$ ]] && args+=(--line "$line")
+    [[ "$col" =~ ^[1-9][0-9]*$ ]] && args+=(--column "$col")
+    args+=(-- "$@")
+    if aikya "${args[@]}"; then
+      return 0
+    else
+      rc=$?
+      # Exit 3 = no Managed Editor running without --create -> fall back to local nvim/editor.
+      (( rc != 3 )) && return "$rc"
+    fi
+  fi
+
+  local helper="$CONF/scripts/editor"
+  if [[ -x "$helper" ]]; then
+    local -a args=(--focus)
+    [[ -n "$pane" ]] && args+=(--pane "$pane")
+    [[ "$line" =~ ^[1-9][0-9]*$ ]] && args+=(--line "$line")
+    [[ "$col" =~ ^[1-9][0-9]*$ ]] && args+=(--column "$col")
+    args+=(-- "$@")
+    exec "$helper" "${args[@]}"
+  fi
+
+  have nvim || { note "neither aikya, editor helper, nor nvim is available"; return 1; }
+  if (($# == 1)) && [[ "$line" =~ ^[1-9][0-9]*$ ]]; then
+    local c=1
+    [[ "$col" =~ ^[1-9][0-9]*$ ]] && c="$col"
+    exec nvim "+call cursor($line,$c)" -- "$1"
+  fi
+  exec nvim -- "$@"
+}
+
+index_path_for() {
+  local channel="$1" key="$2" root h
+  root="$(integration_runtime_root)" || return 1
+  h="$(integration_hash "$key")"
+  printf '%s/tv-idx-%s-%s.nul\n' "$root" "$channel" "$h"
+}
+
+git_repo_root() {
+  local dir="${1:-$PWD}" top=""
+  have git || return 1
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  [[ -n "$top" ]] || return 1
+  realpath -e -- "$top" 2>/dev/null || printf '%s\n' "$top"
+}
+
+# --- git-status (D-03 + D-04) ------------------------------------------------
+build_git_status_index() {
+  local repo_root="$1" idx_file="$2" emit="${3:-0}"
+  local tmp i=0 rec xy p disp
+  tmp="$(mktemp "${idx_file}.tmp.XXXXXX")" || return 1
+  chmod 600 -- "$tmp" 2>/dev/null || true
+
+  while IFS= read -r -d '' rec; do
+    [[ -n "$rec" ]] || continue
+    xy="${rec:0:2}"
+    p="${rec:3}"
+    if [[ "${xy:0:1}" == "R" || "${xy:0:1}" == "C" ]]; then
+      IFS= read -r -d '' _ || true
+    fi
+    printf '%s\0%s\0' "$xy" "$p" >>"$tmp"
+    if ((emit)); then
+      disp="$(escape_display "$p")"
+      printf '%d\t%s\t%s\n' "$i" "$xy" "$disp"
+    fi
+    i=$((i + 1))
+  done < <(git -C "$repo_root" -c core.quotepath=false status --porcelain=v1 -z -uall 2>/dev/null || true)
+
+  mv -f -- "$tmp" "$idx_file"
+}
+
+read_git_status_record() {
+  local repo_root="$1" id="$2" idx_file
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  idx_file="$(index_path_for git-status "$repo_root")" || return 1
+  if [[ ! -f "$idx_file" ]]; then
+    build_git_status_index "$repo_root" "$idx_file" 0 || return 1
+  fi
+  local -a records=()
+  mapfile -d '' records <"$idx_file" || true
+  local base=$((id * 2))
+  (( base + 1 < ${#records[@]} )) || return 1
+  GS_XY="${records[$base]}"
+  GS_PATH="${records[$((base + 1))]}"
+}
+
+cmd_git_status_source() {
+  local repo_root idx_file
+  repo_root="$(git_repo_root "$PWD")" || return 0
+  idx_file="$(index_path_for git-status "$repo_root")" || return 1
+  build_git_status_index "$repo_root" "$idx_file" 1
+}
+
+cmd_git_status_preview() {
+  local tool="${1:-delta}" id="${2:-}"
+  [[ "$id" =~ ^[0-9]+$ ]] || return 0
+  local repo_root
+  repo_root="$(git_repo_root "$PWD")" || return 0
+  read_git_status_record "$repo_root" "$id" || return 0
+  local f="$repo_root/$GS_PATH"
+
+  if [[ "$GS_XY" == "??" ]]; then
+    if have bat; then
+      bat -n --color=always --line-range=:250 -- "$f" 2>/dev/null || head -n 250 -- "$f" 2>/dev/null || true
+    else
+      head -n 250 -- "$f" 2>/dev/null || ls -la -- "$f" 2>/dev/null || true
+    fi
+    return 0
+  fi
+
+  if [[ "$tool" == "difft" ]] && have difft; then
+    local out=""
+    out="$(git -C "$repo_root" -c diff.external=difft diff HEAD -- "$GS_PATH" 2>/dev/null \
+      || git -C "$repo_root" -c diff.external=difft diff -- "$GS_PATH" 2>/dev/null || true)"
+    if [[ -n "$out" ]]; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+  fi
+
+  local diff_out=""
+  diff_out="$(git -C "$repo_root" diff --color=always HEAD -- "$GS_PATH" 2>/dev/null \
+    || git -C "$repo_root" diff --color=always -- "$GS_PATH" 2>/dev/null || true)"
+  if [[ -z "$diff_out" ]]; then
+    diff_out="$(git -C "$repo_root" diff --cached --color=always -- "$GS_PATH" 2>/dev/null || true)"
+  fi
+  if [[ -n "$diff_out" ]]; then
+    if [[ "$tool" == "delta" ]] && have delta; then
+      printf '%s\n' "$diff_out" | delta --paging=never
+    else
+      printf '%s\n' "$diff_out"
+    fi
+  elif have bat && [[ -f "$f" ]]; then
+    bat -n --color=always --line-range=:250 -- "$f"
+  else
+    head -n 250 -- "$f" 2>/dev/null || true
+  fi
+}
+
+cmd_git_status_edit() {
+  local id="${1:-}"
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  local repo_root
+  repo_root="$(git_repo_root "$PWD")" || return 1
+  read_git_status_record "$repo_root" "$id" || return 1
+  route_editor -- "$repo_root/$GS_PATH"
+}
+
+cmd_git_status_resolve() {
+  local repo_root id
+  repo_root="$(git_repo_root "$PWD")" || return 1
+  for id in "$@"; do
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    if read_git_status_record "$repo_root" "$id"; then
+      printf '%s\0' "$repo_root/$GS_PATH"
+    fi
+  done
+}
+
+# --- code (D-02 + D-04) ------------------------------------------------------
+cmd_code_source() {
+  local variant="${1:-default}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for code "$cwd")" || return 1
+
+  if have python3; then
+    python3 - "$variant" "$idx_file" <<'PY'
+import os, re, shutil, subprocess, sys, tempfile
+
+variant, idx_file = sys.argv[1], sys.argv[2]
+ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+use_rg = shutil.which("rg") is not None
+if use_rg:
+    cmd = ["rg", "-H", "-0", "--no-heading", "--line-number", "--column", "--color=always", "--", ".", "."]
+    if variant == "hidden":
+        cmd = ["rg", "-H", "-0", "--no-heading", "--line-number", "--column", "--hidden", "--glob", "!.git", "--color=always", "--", ".", "."]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+else:
+    cmd = ["grep", "-rnZ", "--", ".", "."]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+fd, tmp = tempfile.mkstemp(prefix=".code-idx.", dir=os.path.dirname(idx_file))
+os.chmod(tmp, 0o600)
+try:
+    idx = 0
+    with os.fdopen(fd, "wb") as out_idx:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if not use_rg and idx >= 5000:
+                break
+            if b"\x00" not in raw_line:
+                continue
+            raw_path_b, rest_b = raw_line.split(b"\x00", 1)
+            raw_path = ansi_re.sub("", raw_path_b.decode("utf-8", "surrogateescape"))
+            if raw_path.startswith("./"):
+                raw_path = raw_path[2:]
+            rest_clean = ansi_re.sub("", rest_b.decode("utf-8", "surrogateescape"))
+            parts = rest_clean.split(":", 2) if use_rg else rest_clean.split(":", 1)
+            if use_rg and len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                line_no, col_no = parts[0], parts[1]
+            elif len(parts) >= 1 and parts[0].isdigit():
+                line_no, col_no = parts[0], "1"
+            else:
+                continue
+
+            out_idx.write(raw_path.encode("utf-8", "surrogateescape") + b"\x00")
+            out_idx.write(line_no.encode("ascii") + b"\x00")
+            out_idx.write(col_no.encode("ascii") + b"\x00")
+
+            disp = (raw_path_b + b":" + rest_b.rstrip(b"\r\n")).decode("utf-8", "surrogateescape")
+            disp = disp.replace("\t", " ").replace("\r", "").replace("\n", "\\n")
+            sys.stdout.buffer.write(f"{idx}\t{line_no}\t".encode("ascii") + disp.encode("utf-8", "surrogateescape") + b"\n")
+            idx += 1
+    proc.wait()
+    os.replace(tmp, idx_file)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+    return 0
+  fi
+
+  # Pure-POSIX/bash fallback if python3 is absent.
+  local tmp i=0 raw_line path rest line_no col_no
+  tmp="$(mktemp "${idx_file}.tmp.XXXXXX")" || return 1
+  chmod 600 -- "$tmp" 2>/dev/null || true
+  local -a cmd
+  if have rg; then
+    cmd=(rg -H -0 --no-heading --line-number --column --color=never)
+    [[ "$variant" == "hidden" ]] && cmd+=(--hidden --glob '!.git')
+    cmd+=(-- . .)
+  else
+    cmd=(grep -rnZ -- . .)
+  fi
+  while IFS= read -r -d '' path && IFS= read -r rest; do
+    line_no="${rest%%:*}"
+    local after_line="${rest#*:}"
+    if have rg; then
+      col_no="${after_line%%:*}"
+    else
+      col_no="1"
+    fi
+    [[ "$line_no" =~ ^[0-9]+$ ]] || continue
+    [[ "$col_no" =~ ^[0-9]+$ ]] || col_no="1"
+    printf '%s\0%s\0%s\0' "$path" "$line_no" "$col_no" >>"$tmp"
+    printf '%d\t%s\t%s:%s\n' "$i" "$line_no" "$(escape_display "$path")" "$(escape_display "$rest")"
+    i=$((i + 1))
+    if ! have rg && (( i >= 5000 )); then
+      break
+    fi
+  done < <("${cmd[@]}" 2>/dev/null || true)
+  mv -f -- "$tmp" "$idx_file"
+}
+
+read_code_record() {
+  local id="$1" cwd idx_file
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for code "$cwd")" || return 1
+  [[ -f "$idx_file" ]] || return 1
+  local -a records=()
+  mapfile -d '' records <"$idx_file" || true
+  local base=$((id * 3))
+  (( base + 2 < ${#records[@]} )) || return 1
+  CODE_PATH="${records[$base]}"
+  CODE_LINE="${records[$((base + 1))]}"
+  CODE_COL="${records[$((base + 2))]}"
+}
+
+cmd_code_preview() {
+  local id="${1:-}"
+  read_code_record "$id" || return 0
+  if have bat; then
+    bat -n --color=always --highlight-line "$CODE_LINE" -- "$CODE_PATH" 2>/dev/null \
+      || nl -ba -- "$CODE_PATH" 2>/dev/null | head -n 250 || true
+  else
+    nl -ba -- "$CODE_PATH" 2>/dev/null | head -n 250 || true
+  fi
+}
+
+cmd_code_edit() {
+  local id="${1:-}"
+  read_code_record "$id" || return 1
+  route_editor --line "$CODE_LINE" --column "$CODE_COL" -- "$CODE_PATH"
+}
+
+cmd_code_resolve() {
+  local id="${1:-}"
+  read_code_record "$id" || return 1
+  printf '%s\0%s\0%s\0' "$CODE_PATH" "$CODE_LINE" "$CODE_COL"
+}
+
+# --- files & dirs (D-04) -----------------------------------------------------
+build_path_index() {
+  local kind="$1" variant="$2" cwd idx_file tmp i=0 p
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for "$kind" "$cwd")" || return 1
+  tmp="$(mktemp "${idx_file}.tmp.XXXXXX")" || return 1
+  chmod 600 -- "$tmp" 2>/dev/null || true
+
+  local ftype="f"
+  [[ "$kind" == "dirs" ]] && ftype="d"
+
+  while IFS= read -r -d '' p; do
+    [[ -n "$p" ]] || continue
+    p="${p#./}"
+    printf '%s\0' "$p" >>"$tmp"
+    printf '%d\t%s\n' "$i" "$(escape_display "$p")"
+    i=$((i + 1))
+  done < <(
+    if have fd; then
+      if [[ "$variant" == "hidden" ]]; then
+        fd --type "$ftype" --hidden --strip-cwd-prefix --exclude .git -0 2>/dev/null || true
+      else
+        fd --type "$ftype" --strip-cwd-prefix --exclude .git -0 2>/dev/null || true
+      fi
+    else
+      find . -path '*/.git' -prune -o -type "$ftype" -print0 2>/dev/null || true
+    fi
+  )
+  mv -f -- "$tmp" "$idx_file"
+}
+
+read_path_record() {
+  local kind="$1" id="$2" cwd idx_file
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for "$kind" "$cwd")" || return 1
+  [[ -f "$idx_file" ]] || return 1
+  local -a records=()
+  mapfile -d '' records <"$idx_file" || true
+  (( id < ${#records[@]} )) || return 1
+  RESOLVED_PATH="${records[$id]}"
+}
+
+cmd_files_preview() {
+  local id="${1:-}"
+  read_path_record files "$id" || return 0
+  if have bat; then
+    bat -n --color=always --line-range=:250 -- "$RESOLVED_PATH" 2>/dev/null \
+      || head -n 250 -- "$RESOLVED_PATH" 2>/dev/null || ls -la -- "$RESOLVED_PATH" 2>/dev/null || true
+  else
+    head -n 250 -- "$RESOLVED_PATH" 2>/dev/null || ls -la -- "$RESOLVED_PATH" 2>/dev/null || true
+  fi
+}
+
+cmd_files_edit() {
+  local id="${1:-}"
+  read_path_record files "$id" || return 1
+  route_editor -- "$RESOLVED_PATH"
+}
+
+cmd_dirs_preview() {
+  local id="${1:-}"
+  read_path_record dirs "$id" || return 0
+  if have eza; then
+    eza --tree --level=2 --color=always --icons=auto --group-directories-first -- "$RESOLVED_PATH" 2>/dev/null \
+      || ls -la -- "$RESOLVED_PATH" 2>/dev/null || true
+  else
+    ls -la --color=always -- "$RESOLVED_PATH" 2>/dev/null || ls -la -- "$RESOLVED_PATH" 2>/dev/null || true
+  fi
+}
+
+# --- AIKYA domain channels (issues, tasks, projects, milestones) -------------
+require_aikya_or_info() {
+  local kind="$1"
+  if ! have aikya; then
+    printf '0\t[info]\t-\t-\t-\taikya CLI is not installed on PATH (%s)\n' "$kind"
+    return 1
+  fi
+  return 0
+}
+
+cmd_aikya_issues() {
+  local filter="${1:-open}"
+  if ! have aikya; then
+    printf '0\t[info]\tinfo\t-\t-\taikya CLI is not installed on PATH\n'
+    return 0
+  fi
+  local cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-issues "$cwd")" || return 1
+  if have python3; then
+    python3 - "$cwd" "$filter" "$idx_file" <<'PY'
+import json, os, subprocess, sys, tempfile
+
+cwd, flt, idx_file = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def run_aikya(args):
+    p = subprocess.run(["aikya", "--json", "--project", cwd, *args], capture_output=True, text=True)
+    if p.returncode != 0:
+        return None, p.stderr.strip() or p.stdout.strip()
+    try:
+        data = json.loads(p.stdout)
+    except Exception:
+        return None, "invalid json"
+    if not data.get("ok"):
+        return None, data.get("error", {}).get("message", "error")
+    return data.get("result", []), None
+
+rows = None
+err = None
+if flt == "ready":
+    rows, err = run_aikya(["work", "ready"])
+    if rows is None:
+        rows, err = run_aikya(["work", "queue"])
+else:
+    rows, err = run_aikya(["issue", "list"])
+
+if rows is None:
+    print(f"0\t[info]\tinfo\t-\t-\tNo AIKYA project here ({err or 'run aikya init'})")
+    sys.exit(0)
+
+if flt == "open":
+    rows = [r for r in rows if r.get("status") not in ("done", "cancelled")]
+
+fd, tmp = tempfile.mkstemp(prefix=".issues-idx.", dir=os.path.dirname(idx_file))
+os.chmod(tmp, 0o600)
+try:
+    with os.fdopen(fd, "wb") as out:
+        if not rows:
+            out.write(b"__EMPTY__\x00")
+            print(f"0\t[empty]\tinfo\t-\t-\tNo matching work items ({flt})")
+        else:
+            for idx, r in enumerate(rows):
+                key = str(r.get("key", r.get("id", "")))
+                kind = str(r.get("kind", "issue"))
+                status = str(r.get("status", "open"))
+                prio = str(r.get("priority", "p2"))
+                title = str(r.get("title", "")).replace("\t", " ").replace("\n", " ")
+                out.write(key.encode("utf-8") + b"\x00")
+                print(f"{idx}\t{key}\t{kind}\t{status}\t{prio}\t{title}")
+    os.replace(tmp, idx_file)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+  fi
+}
+
+cmd_aikya_issue_preview() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-issues "$cwd")" || return 0
+  if ! have aikya || [[ ! "$id" =~ ^[0-9]+$ ]] || [[ ! -f "$idx_file" ]]; then
+    printf 'AIKYA issue preview unavailable (ensure aikya CLI and initialized project).\n'
+    return 0
+  fi
+  local -a keys=()
+  mapfile -d '' keys <"$idx_file" || true
+  (( id < ${#keys[@]} )) || return 0
+  local key="${keys[$id]}"
+  if [[ -z "$key" || "$key" == "__EMPTY__" ]]; then
+    printf 'No work item selected.\n'
+    return 0
+  fi
+  aikya --project "$cwd" issue show "$key" 2>&1 || true
+}
+
+cmd_aikya_issue_start() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-issues "$cwd")" || return 1
+  [[ "$id" =~ ^[0-9]+$ ]] && [[ -f "$idx_file" ]] || return 1
+  local -a keys=()
+  mapfile -d '' keys <"$idx_file" || true
+  (( id < ${#keys[@]} )) || return 1
+  local key="${keys[$id]}"
+  [[ -n "$key" && "$key" != "__EMPTY__" ]] || return 0
+  have aikya || return 1
+  aikya --project "$cwd" work start "$key"
+}
+
+cmd_aikya_issue_resolve() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-issues "$cwd")" || return 1
+  [[ "$id" =~ ^[0-9]+$ ]] && [[ -f "$idx_file" ]] || return 1
+  local -a keys=()
+  mapfile -d '' keys <"$idx_file" || true
+  (( id < ${#keys[@]} )) || return 1
+  local key="${keys[$id]}"
+  [[ -n "$key" && "$key" != "__EMPTY__" ]] || return 1
+  printf '%s' "$key"
+}
+
+cmd_aikya_issue_files() {
+  local id="${1:-}" cwd key
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  key="$(cmd_aikya_issue_resolve "$id")" || return 0
+  have aikya && have python3 || return 0
+  local -a files=()
+  while IFS= read -r -d '' f; do
+    [[ -e "$f" ]] && files+=("$f")
+  done < <(python3 - "$cwd" "$key" <<'PY'
+import json, os, subprocess, sys
+
+cwd, key = sys.argv[1], sys.argv[2]
+p = subprocess.run(["aikya", "--json", "--project", cwd, "issue", "show", key], capture_output=True, text=True)
+if p.returncode != 0:
+    sys.exit(0)
+try:
+    data = json.loads(p.stdout)
+except Exception:
+    sys.exit(0)
+if not data.get("ok"):
+    sys.exit(0)
+item = data.get("result") or {}
+cand = []
+for field in ("files", "linked_files", "paths", "links", "file_path", "source_path"):
+    v = item.get(field)
+    if isinstance(v, str) and v:
+        cand.append(v)
+    elif isinstance(v, list):
+        for entry in v:
+            if isinstance(entry, str) and entry:
+                cand.append(entry)
+            elif isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                cand.append(entry["path"])
+seen = set()
+for raw in cand:
+    pabs = raw if os.path.isabs(raw) else os.path.join(cwd, raw)
+    if os.path.exists(pabs) and pabs not in seen:
+        seen.add(pabs)
+        sys.stdout.buffer.write(pabs.encode("utf-8", "surrogateescape") + b"\x00")
+PY
+)
+  if ((${#files[@]})); then
+    route_editor -- "${files[@]}"
+  else
+    note "issue $key has no linked local files to open"
+  fi
+}
+
+cmd_aikya_issue_status() {
+  local id="${1:-}" target="${2:-}" cwd key
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  key="$(cmd_aikya_issue_resolve "$id")" || return 1
+  have aikya || return 1
+  case "$target" in
+    in_progress|start)
+      aikya --project "$cwd" issue update "$key" --status in_progress 2>/dev/null \
+        || aikya --project "$cwd" work start "$key"
+      ;;
+    done|close|closed)
+      aikya --project "$cwd" issue close "$key" 2>/dev/null \
+        || aikya --project "$cwd" issue update "$key" --status done
+      ;;
+    open|blocked|ready|review)
+      aikya --project "$cwd" issue update "$key" --status "$target" 2>/dev/null \
+        || aikya --project "$cwd" issue transition "$key" "$target"
+      ;;
+    *)
+      note "unsupported status transition: $target"
+      return 2
+      ;;
+  esac
+}
+
+cmd_aikya_tasks() {
+  local cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-tasks "$cwd")" || return 1
+  if ! have aikya; then
+    printf '0\tinfo\tnone\taikya CLI is not installed on PATH\n'
+    return 0
+  fi
+  if have python3; then
+    python3 - "$cwd" "$idx_file" <<'PY'
+import json, os, subprocess, sys, tempfile
+
+cwd, idx_file = sys.argv[1], sys.argv[2]
+
+def discover():
+    for sub in (["task", "discover"], ["task", "detect"]):
+        p = subprocess.run(["aikya", "--json", "--project", cwd, *sub], capture_output=True, text=True)
+        if p.returncode == 0:
+            try:
+                data = json.loads(p.stdout)
+                if data.get("ok"):
+                    return data.get("result", [])
+            except Exception:
+                pass
+    return []
+
+tasks = discover()
+fd, tmp = tempfile.mkstemp(prefix=".tasks-idx.", dir=os.path.dirname(idx_file))
+os.chmod(tmp, 0o600)
+try:
+    with os.fdopen(fd, "wb") as out:
+        if not tasks:
+            out.write(b"__EMPTY__\x00\x00\x00")
+            print("0\tinfo\tnone\tNo toolchain tasks detected in this directory")
+        else:
+            for idx, t in enumerate(tasks):
+                tc = str(t.get("toolchain", "generic"))
+                act = str(t.get("action", t.get("id", "run")))
+                argv = t.get("argv", t.get("command_argv", []))
+                cmd_disp = " ".join(str(x) for x in argv).replace("\t", " ").replace("\n", " ")
+                out.write(tc.encode("utf-8") + b"\x00")
+                out.write(act.encode("utf-8") + b"\x00")
+                out.write(cmd_disp.encode("utf-8") + b"\x00")
+                print(f"{idx}\t{tc}\t{act}\t{cmd_disp}")
+    os.replace(tmp, idx_file)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+  fi
+}
+
+cmd_aikya_task_preview() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-tasks "$cwd")" || return 0
+  if [[ ! "$id" =~ ^[0-9]+$ ]] || [[ ! -f "$idx_file" ]]; then
+    printf 'AIKYA task preview unavailable.\n'
+    return 0
+  fi
+  local -a records=()
+  mapfile -d '' records <"$idx_file" || true
+  local base=$((id * 3))
+  (( base + 2 < ${#records[@]} )) || return 0
+  local tc="${records[$base]}" act="${records[$((base + 1))]}" cmd_disp="${records[$((base + 2))]}"
+  if [[ "$tc" == "__EMPTY__" ]]; then
+    printf 'No toolchain markers detected in %s.\n' "$cwd"
+    return 0
+  fi
+  printf 'Toolchain: %s\nAction:    %s\nCommand:   %s\nDirectory: %s\n' "$tc" "$act" "$cmd_disp" "$cwd"
+}
+
+cmd_aikya_task_run() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-tasks "$cwd")" || return 1
+  [[ "$id" =~ ^[0-9]+$ ]] && [[ -f "$idx_file" ]] || return 1
+  local -a records=()
+  mapfile -d '' records <"$idx_file" || true
+  local base=$((id * 3))
+  (( base + 2 < ${#records[@]} )) || return 1
+  local tc="${records[$base]}" act="${records[$((base + 1))]}"
+  [[ "$tc" != "__EMPTY__" && -n "$act" ]] || return 0
+  have aikya || return 1
+  aikya --project "$cwd" run exec "$act" --toolchain "$tc" || aikya --project "$cwd" run "$act" --toolchain "$tc"
+}
+
+cmd_aikya_projects() {
+  local idx_file
+  idx_file="$(index_path_for aikya-projects global)" || return 1
+  if have python3; then
+    python3 - "$CONF" "$idx_file" <<'PY'
+import json, os, subprocess, sys, tempfile
+
+conf, idx_file = sys.argv[1], sys.argv[2]
+seen = {}
+
+def add_entry(path, tag, phase):
+    if not path:
+        return
+    try:
+        canon = os.path.realpath(path)
+    except OSError:
+        canon = path
+    if not os.path.isdir(canon) or canon in seen:
+        return
+    seen[canon] = (tag, phase, canon)
+
+# 1. Registered AIKYA projects
+try:
+    p = subprocess.run(["aikya", "--json", "project", "list"], capture_output=True, text=True, timeout=5)
+    if p.returncode == 0:
+        data = json.loads(p.stdout)
+        if data.get("ok"):
+            for item in data.get("result", []):
+                add_entry(item.get("root_path", ""), f"[aikya:{item.get('slug', 'proj')}]", item.get("current_phase", "-"))
+except Exception:
+    pass
+
+# 2. Sessionizer project roots & zoxide fallback
+sess = os.path.join(conf, "scripts", "sessionizer")
+if os.access(sess, os.X_OK):
+    try:
+        p = subprocess.run([sess, "--list"], capture_output=True, text=True, timeout=5)
+        if p.returncode == 0:
+            for ln in p.stdout.splitlines():
+                if "\t" in ln:
+                    tag, path = ln.split("\t", 1)
+                    add_entry(path, tag, "-")
+    except Exception:
+        pass
+
+entries = list(seen.values())
+fd, tmp = tempfile.mkstemp(prefix=".proj-idx.", dir=os.path.dirname(idx_file))
+os.chmod(tmp, 0o600)
+try:
+    with os.fdopen(fd, "wb") as out:
+        if not entries:
+            out.write(b"__EMPTY__\x00")
+            print("0\t[info]\t-\tNo AIKYA projects discovered")
+        else:
+            for idx, (tag, phase, canon) in enumerate(entries):
+                out.write(canon.encode("utf-8", "surrogateescape") + b"\x00")
+                disp = canon.replace("\t", " ").replace("\n", "\\n")
+                print(f"{idx}\t{tag}\t{phase}\t{disp}")
+    os.replace(tmp, idx_file)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+  elif [[ -x "$CONF/scripts/sessionizer" ]]; then
+    local i=0 tag p
+    while IFS=$'\t' read -r tag p; do
+      printf '%d\t%s\t-\t%s\n' "$i" "$tag" "$(escape_display "$p")"
+      i=$((i + 1))
+    done < <("$CONF/scripts/sessionizer" --list 2>/dev/null || true)
+  fi
+}
+
+cmd_aikya_project_preview() {
+  local id="${1:-}" idx_file
+  idx_file="$(index_path_for aikya-projects global)" || return 0
+  if [[ ! "$id" =~ ^[0-9]+$ ]] || [[ ! -f "$idx_file" ]]; then
+    printf 'Project preview unavailable.\n'
+    return 0
+  fi
+  local -a paths=()
+  mapfile -d '' paths <"$idx_file" || true
+  (( id < ${#paths[@]} )) || return 0
+  local p="${paths[$id]}"
+  if [[ -z "$p" || "$p" == "__EMPTY__" || ! -d "$p" ]]; then
+    printf 'Project directory unavailable.\n'
+    return 0
+  fi
+  printf 'Project Root: %s\n' "$p"
+  if have aikya; then
+    aikya --project "$p" dashboard --compact --no-color 2>/dev/null || true
+    echo
+  fi
+  if have git && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$p" status -sb 2>/dev/null || true
+    echo
+    git -C "$p" --no-pager log --oneline -8 --color=always 2>/dev/null || true
+  elif have eza; then
+    eza --tree --level=2 --color=always --icons=auto -- "$p" 2>/dev/null || true
+  else
+    ls -la -- "$p" 2>/dev/null || true
+  fi
+}
+
+cmd_aikya_project_resolve() {
+  local id="${1:-}" idx_file
+  idx_file="$(index_path_for aikya-projects global)" || return 1
+  [[ "$id" =~ ^[0-9]+$ ]] && [[ -f "$idx_file" ]] || return 1
+  local -a paths=()
+  mapfile -d '' paths <"$idx_file" || true
+  (( id < ${#paths[@]} )) || return 1
+  local p="${paths[$id]}"
+  [[ -n "$p" && "$p" != "__EMPTY__" && -d "$p" ]] || return 1
+  printf '%s' "$p"
+}
+
+cmd_aikya_project_open() {
+  local p
+  p="$(cmd_aikya_project_resolve "${1:-}")" || return 0
+  if [[ -x "$CONF/scripts/sessionizer" ]]; then
+    exec "$CONF/scripts/sessionizer" "$p"
+  elif have aikya; then
+    exec aikya workspace open -- "$p"
+  fi
+}
+
+cmd_aikya_milestones() {
+  local cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-milestones "$cwd")" || return 1
+  if ! have aikya; then
+    printf '0\t[info]\tinfo\t-\taikya CLI is not installed on PATH\n'
+    return 0
+  fi
+  if have python3; then
+    python3 - "$cwd" "$idx_file" <<'PY'
+import json, os, subprocess, sys, tempfile
+
+cwd, idx_file = sys.argv[1], sys.argv[2]
+p = subprocess.run(["aikya", "--json", "--project", cwd, "milestone", "list"], capture_output=True, text=True)
+if p.returncode != 0:
+    print("0\t[info]\tinfo\t-\tNo AIKYA project initialized here")
+    sys.exit(0)
+data = json.loads(p.stdout)
+rows = data.get("result", []) if data.get("ok") else []
+
+fd, tmp = tempfile.mkstemp(prefix=".ms-idx.", dir=os.path.dirname(idx_file))
+os.chmod(tmp, 0o600)
+try:
+    with os.fdopen(fd, "wb") as out:
+        if not rows:
+            out.write(b"__EMPTY__\x00")
+            print("0\t[empty]\t-\t0%\tNo milestones defined")
+        else:
+            for idx, m in enumerate(rows):
+                key = str(m.get("key", m.get("id", "")))
+                status = str(m.get("status", "active"))
+                title = str(m.get("title", "")).replace("\t", " ").replace("\n", " ")
+                pct = "-"
+                pr = subprocess.run(
+                    ["aikya", "--json", "--project", cwd, "milestone", "progress", key],
+                    capture_output=True, text=True,
+                )
+                if pr.returncode == 0:
+                    try:
+                        pdata = json.loads(pr.stdout)
+                        if pdata.get("ok"):
+                            pct = f"{pdata['result'].get('percent_complete', 0)}%"
+                    except Exception:
+                        pass
+                out.write(key.encode("utf-8") + b"\x00")
+                print(f"{idx}\t{key}\t{status}\t{pct}\t{title}")
+    os.replace(tmp, idx_file)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+  fi
+}
+
+cmd_aikya_milestone_preview() {
+  local id="${1:-}" cwd idx_file
+  cwd="$(realpath -e -- "$PWD" 2>/dev/null || printf '%s' "$PWD")"
+  idx_file="$(index_path_for aikya-milestones "$cwd")" || return 0
+  if ! have aikya || [[ ! "$id" =~ ^[0-9]+$ ]] || [[ ! -f "$idx_file" ]]; then
+    printf 'AIKYA milestone preview unavailable.\n'
+    return 0
+  fi
+  local -a keys=()
+  mapfile -d '' keys <"$idx_file" || true
+  (( id < ${#keys[@]} )) || return 0
+  local key="${keys[$id]}"
+  if [[ -z "$key" || "$key" == "__EMPTY__" ]]; then
+    printf 'No milestone selected.\n'
+    return 0
+  fi
+  aikya --project "$cwd" milestone progress "$key" 2>&1 || true
+  echo
+  printf 'Deliverables:\n'
+  aikya --project "$cwd" deliverable list 2>&1 || true
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  git-status-source)  cmd_git_status_source "$@" ;;
+  git-status-preview) cmd_git_status_preview "$@" ;;
+  git-status-edit)    cmd_git_status_edit "$@" ;;
+  git-status-resolve) cmd_git_status_resolve "$@" ;;
+  code-source)        cmd_code_source "$@" ;;
+  code-preview)       cmd_code_preview "$@" ;;
+  code-edit)          cmd_code_edit "$@" ;;
+  code-resolve)       cmd_code_resolve "$@" ;;
+  files-source)       build_path_index files "${1:-default}" ;;
+  files-preview)      cmd_files_preview "$@" ;;
+  files-edit)         cmd_files_edit "$@" ;;
+  dirs-source)        build_path_index dirs "${1:-default}" ;;
+  dirs-preview)       cmd_dirs_preview "$@" ;;
+  issues)             cmd_aikya_issues "$@" ;;
+  issue-preview)      cmd_aikya_issue_preview "$@" ;;
+  issue-start)        cmd_aikya_issue_start "$@" ;;
+  issue-files)        cmd_aikya_issue_files "$@" ;;
+  issue-status)       cmd_aikya_issue_status "$@" ;;
+  issue-resolve)      cmd_aikya_issue_resolve "$@" ;;
+  tasks)              cmd_aikya_tasks "$@" ;;
+  task-preview)       cmd_aikya_task_preview "$@" ;;
+  task-run)           cmd_aikya_task_run "$@" ;;
+  projects)           cmd_aikya_projects "$@" ;;
+  project-preview)    cmd_aikya_project_preview "$@" ;;
+  project-resolve)    cmd_aikya_project_resolve "$@" ;;
+  project-open)       cmd_aikya_project_open "$@" ;;
+  milestones)         cmd_aikya_milestones "$@" ;;
+  milestone-preview)  cmd_aikya_milestone_preview "$@" ;;
+  *)
+    note "unknown subcommand: $cmd"
+    exit 2
+    ;;
+esac

@@ -36,33 +36,61 @@ if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
 fi
 [[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
 
-notes_dir="${NOTES_DIR:-$HOME/Notes}"
-if [[ "$notes_dir" == "~" ]]; then
-  notes_dir="$HOME"
-elif [[ "$notes_dir" == "~/"* ]]; then
-  notes_dir="$HOME/${notes_dir#\~/}"
+vault_spec="${NOTES_DIR:-}"
+if [[ -z "$vault_spec" ]]; then
+  vault_spec="${AIKYA_NOTES_VAULTS:-}"
 fi
-if [[ ! -d "$notes_dir" ]]; then
-  note "notes directory does not exist: $notes_dir (set NOTES_DIR or create ~/Notes)"
+if [[ -z "$vault_spec" && -r .aikya.toml ]] && have python3; then
+  vault_spec="$(python3 -c '
+import tomllib
+try:
+    d = tomllib.load(open(".aikya.toml", "rb"))
+    n = d.get("notes", {}) if isinstance(d, dict) else {}
+    vs = []
+    if isinstance(n.get("vault"), str): vs.append(n["vault"])
+    if isinstance(n.get("vaults"), list): vs.extend(str(x) for x in n["vaults"])
+    print(":".join(v for v in vs if v))
+except Exception:
+    pass
+' 2>/dev/null || true)"
+fi
+[[ -n "$vault_spec" ]] || vault_spec="$HOME/Notes"
+
+notes_dirs=()
+IFS=':' read -r -a _raw_vaults <<<"$vault_spec"
+for notes_dir in "${_raw_vaults[@]}"; do
+  [[ -n "$notes_dir" ]] || continue
+  if [[ "$notes_dir" == "~" ]]; then
+    notes_dir="$HOME"
+  elif [[ "$notes_dir" == "~/"* ]]; then
+    notes_dir="$HOME/${notes_dir#\~/}"
+  fi
+  [[ -d "$notes_dir" ]] || continue
+  integration_abspath_set "$notes_dir"
+  notes_dirs+=("$INTEGRATION_ABSPATH")
+done
+
+if ((${#notes_dirs[@]} == 0)); then
+  note "notes directory does not exist: $vault_spec (set NOTES_DIR or create ~/Notes)"
   exit 0
 fi
-integration_abspath_set "$notes_dir"
-notes_dir="$INTEGRATION_ABSPATH"
 
 # Collect Markdown files strictly read-only with NUL separators.
 notes=()
-if have fd; then
-  while IFS= read -r -d '' f || [[ -n "$f" ]]; do
-    notes+=("$f")
-  done < <(fd --absolute-path --type f --extension md --print0 -- . "$notes_dir" 2>/dev/null || true)
-else
-  while IFS= read -r -d '' f || [[ -n "$f" ]]; do
-    notes+=("$f")
-  done < <(find "$notes_dir" \( -path '*/.obsidian' -o -path '*/.git' -o -path '*/.trash' \) -prune -o -type f -name '*.md' -print0 2>/dev/null || true)
-fi
+for notes_dir in "${notes_dirs[@]}"; do
+  if have fd; then
+    while IFS= read -r -d '' f || [[ -n "$f" ]]; do
+      notes+=("$f")
+    done < <(fd --absolute-path --type f --extension md --print0 -- . "$notes_dir" 2>/dev/null || true)
+  else
+    while IFS= read -r -d '' f || [[ -n "$f" ]]; do
+      notes+=("$f")
+    done < <(find "$notes_dir" \( -path '*/.obsidian' -o -path '*/.git' -o -path '*/.trash' \) -prune -o -type f -name '*.md' -print0 2>/dev/null || true)
+  fi
+done
 
 if ((${#notes[@]} == 0)); then
-  note "no markdown notes found in $notes_dir"
+  note "no markdown notes found in $vault_spec"
   exit 0
 fi
 
@@ -110,6 +138,18 @@ selected=("${records[@]:1}")
 
 open_nvim() {
   (($#)) || return 0
+  if have aikya; then
+    local -a a_args=(editor open)
+    [[ -n "$pane" ]] && a_args+=(--pane "$pane")
+    a_args+=(-- "$@")
+    local rc=0
+    if aikya "${a_args[@]}"; then
+      return 0
+    else
+      rc=$?
+      (( rc != 3 )) && return "$rc"
+    fi
+  fi
   local helper="$CONF/scripts/editor"
   if [[ -x "$helper" ]]; then
     local args=(--focus)
@@ -137,6 +177,13 @@ open_obsidian() {
   [[ -n "$target" ]] || return 0
   integration_abspath_set "$target"
   local abs="$INTEGRATION_ABSPATH"
+  local uri="$abs"
+  if have python3; then
+    uri="$(python3 -c 'import os,sys,urllib.parse; v=os.environ.get("AIKYA_OBSIDIAN_VAULT",""); q="obsidian://open?path="+urllib.parse.quote(sys.argv[1], safe="/"); print(q+("" if not v else "&vault="+urllib.parse.quote(v)))' "$abs")"
+  fi
+  if [[ -n "${AIKYA_OBSIDIAN_CMD:-}" ]] && have "$AIKYA_OBSIDIAN_CMD"; then
+    exec "$AIKYA_OBSIDIAN_CMD" "$uri"
+  fi
   if ! have flatpak; then
     note "flatpak is not installed; cannot open in Obsidian ($abs)"
     return 1
@@ -144,10 +191,6 @@ open_obsidian() {
   if ! flatpak info md.obsidian.Obsidian >/dev/null 2>&1; then
     note "Flatpak app md.obsidian.Obsidian is not installed; cannot open ($abs)"
     return 1
-  fi
-  local uri="$abs"
-  if have python3; then
-    uri="$(python3 -c 'import sys, urllib.parse; print("obsidian://open?path=" + urllib.parse.quote(sys.argv[1], safe="/"))' "$abs")"
   fi
   exec flatpak run md.obsidian.Obsidian "$uri"
 }

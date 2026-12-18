@@ -1,15 +1,17 @@
 [metadata]
 name = "files"
-description = "Search files in the current directory (fd with POSIX find fallback)"
+description = "Search files in the current directory (NUL-indexed opaque IDs for safe preview/edit)"
 
 [source]
 command = [
-  { name = "Default", run = "if command -v fd >/dev/null 2>&1; then fd --type f --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type f -print | sed 's|^\\./||'; fi" },
-  { name = "Hidden", run = "if command -v fd >/dev/null 2>&1; then fd --type f --hidden --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type f -print | sed 's|^\\./||'; fi" },
+  { name = "Default", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" files-source default; elif command -v fd >/dev/null 2>&1; then fd --type f --strip-cwd-prefix --exclude .git | awk "{print NR-1 \"\t\" \$0}"; else find . -path "*/.git" -prune -o -type f -print | sed "s|^\\./||" | awk "{print NR-1 \"\t\" \$0}"; fi' },
+  { name = "Hidden", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" files-source hidden; elif command -v fd >/dev/null 2>&1; then fd --type f --hidden --strip-cwd-prefix --exclude .git | awk "{print NR-1 \"\t\" \$0}"; else find . -path "*/.git" -prune -o -type f -print | sed "s|^\\./||" | awk "{print NR-1 \"\t\" \$0}"; fi' },
 ]
+display = '{split:\t:1}'
+output = '{split:\t:1}'
 
 [preview]
-command = "if command -v bat >/dev/null 2>&1; then bat -n --color=always --line-range=:250 -- '{}'; else head -n 250 -- '{}' 2>/dev/null || ls -la -- '{}'; fi"
+command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" files-preview {split:\t:0}'
 
 [keybindings]
 shortcut = "f1"
@@ -18,7 +20,7 @@ ctrl-up = "actions:goto_parent_dir"
 
 [actions.edit]
 description = "Open selected file in managed or local Neovim"
-command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
+command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" files-edit {split:\t:0}'
 mode = "execute"
 
 [actions.goto_parent_dir]

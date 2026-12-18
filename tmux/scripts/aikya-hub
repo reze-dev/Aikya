@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# aikya-hub · Prefix + A workflow hub controller for Tmux display-menu / display-popup.
+#
+# Modes:
+#   dashboard   Project dashboard popup (aikya dashboard -> RHEL/git summary fallback)
+#   projects    Project & workspace switcher (tv aikya-projects -> fzf -> tty menu)
+#   issues      Issues & ready work picker (inspect, status transition, open files, work start)
+#   lifecycle   Lifecycle gate check & confirmed transition
+#   tasks       Toolchain task runner (confirmed execution, never auto-execs repo files)
+#   milestones  Milestones & deliverables inspector
+#   editor      Launch or focus Managed Neovim for current project
+#   doctor      Environment health report (aikya doctor + tmux healthcheck)
+#   menu        Interactive TTY hub fallback
+set -euo pipefail
+
+CONF="${TMUX_CONF:-$HOME/.config/tmux}"
+if [[ ! -x "$CONF/scripts/aikya-tv" ]]; then
+  _self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+  if [[ -n "$_self_dir" && -x "$_self_dir/aikya-tv" ]]; then
+    CONF="$(cd -- "$_self_dir/.." 2>/dev/null && pwd)"
+  fi
+fi
+
+# shellcheck source=/dev/null
+[[ -r "$CONF/scripts/_integration.sh" ]] && . "$CONF/scripts/_integration.sh"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+note() { printf 'aikya-hub: %s\n' "$*" >&2; }
+
+mode="${1:-menu}"
+cwd="${2:-$PWD}"
+if [[ -d "$cwd" ]]; then
+  cwd="$(cd -- "$cwd" 2>/dev/null && pwd)"
+else
+  cwd="$PWD"
+fi
+export TMUX_CONF="$CONF"
+
+wait_key() {
+  local prompt="${1:-Press any key to close... }"
+  [[ "${AIKYA_HUB_NO_WAIT:-0}" == "1" ]] && return 0
+  if [[ -t 0 ]] || [[ -r /dev/tty ]]; then
+    printf '\n%s' "$prompt"
+    if [[ -t 0 ]]; then
+      IFS= read -r -n1 -s _ || true
+    else
+      IFS= read -r -n1 -s _ </dev/tty || true
+    fi
+    printf '\n'
+  fi
+}
+
+confirm_yes() {
+  local prompt="$1" ans=""
+  printf '%s [y/N]: ' "$prompt"
+  if [[ -t 0 ]]; then
+    IFS= read -r ans || true
+  elif [[ -r /dev/tty ]]; then
+    IFS= read -r ans </dev/tty || true
+  fi
+  [[ "$ans" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+# Select a row from a tab-delimited `aikya-tv` feed via tv -> fzf -> numbered tty menu.
+# Prints the selected opaque integer ID (`col 1`), or returns 1 if cancelled/empty.
+pick_channel() {
+  local tv_channel="$1" tv_subcmd="$2" preview_subcmd="$3" prompt_label="$4" nth_cols="$5"
+  local sel=""
+
+  if have tv; then
+    sel="$(cd -- "$cwd" && tv "$tv_channel" 2>/dev/null || true)"
+    sel="${sel%%$'\n'*}"
+    [[ "$sel" =~ ^[0-9]+$ ]] && { printf '%s\n' "$sel"; return 0; }
+  fi
+
+  local rows=""
+  rows="$(cd -- "$cwd" && "$CONF/scripts/aikya-tv" "$tv_subcmd" 2>/dev/null || true)"
+  [[ -n "$rows" ]] || return 1
+
+  if have fzf; then
+    local fzf_out=""
+    fzf_out="$(cd -- "$cwd" && SHELL=/bin/sh fzf \
+      --delimiter=$'\t' \
+      --with-nth="$nth_cols" \
+      --prompt="${prompt_label}> " \
+      --height=100% \
+      --reverse \
+      --preview="'$CONF/scripts/aikya-tv' '$preview_subcmd' {1}" \
+      --preview-window='right,55%,border-rounded' <<<"$rows" || true)"
+    sel="${fzf_out%%$'\t'*}"
+    [[ "$sel" =~ ^[0-9]+$ ]] && { printf '%s\n' "$sel"; return 0; }
+    return 1
+  fi
+
+  # Last-resort /dev/tty numbered menu (minimal RHEL/SSH environments without tv or fzf).
+  local -a lines=() ids=()
+  local i=0 line id disp
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    id="${line%%$'\t'*}"
+    disp="${line#*$'\t'}"
+    ids+=("$id")
+    lines+=("$disp")
+    i=$((i + 1))
+    printf '%2d) %s\n' "$i" "${disp//$'\t'/  }"
+  done <<<"$rows"
+  ((${#ids[@]})) || return 1
+
+  local choice=""
+  printf '%s [1-%d, q=quit]: ' "$prompt_label" "${#ids[@]}"
+  if [[ -t 0 ]]; then
+    IFS= read -r choice || true
+  elif [[ -r /dev/tty ]]; then
+    IFS= read -r choice </dev/tty || true
+  fi
+  [[ "$choice" =~ ^[0-9]+$ ]] || return 1
+  (( choice >= 1 && choice <= ${#ids[@]} )) || return 1
+  sel="${ids[$((choice - 1))]}"
+  [[ "$sel" =~ ^[0-9]+$ ]] && printf '%s\n' "$sel"
+}
+
+fallback_dashboard() {
+  printf '\033[1;35mAIKYA Project Summary (fallback mode — aikya binary absent)\033[0m\n'
+  printf 'Root: %s\n' "$cwd"
+  if have git && git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    printf '\n\033[1;36mGit:\033[0m %s\n' "$(git -C "$cwd" rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)"
+    git -C "$cwd" status -sb 2>/dev/null || true
+    printf '\n\033[1;36mWorktrees:\033[0m\n'
+    git -C "$cwd" worktree list 2>/dev/null || true
+  fi
+  if have tmux && [[ -n "${TMUX:-}" ]]; then
+    printf '\n\033[1;36mTmux Sessions:\033[0m\n'
+    tmux list-sessions 2>/dev/null || true
+  fi
+}
+
+run_dashboard() {
+  while true; do
+    clear 2>/dev/null || true
+    if have aikya; then
+      aikya --project "$cwd" dashboard || fallback_dashboard
+    else
+      fallback_dashboard
+    fi
+    [[ "${AIKYA_HUB_NO_WAIT:-0}" == "1" ]] && return 0
+    printf '\n[r] refresh  [any other key] close: '
+    local key=""
+    if [[ -t 0 ]]; then
+      IFS= read -r -n1 -s key || true
+    elif [[ -r /dev/tty ]]; then
+      IFS= read -r -n1 -s key </dev/tty || true
+    else
+      return 0
+    fi
+    printf '\n'
+    [[ "$key" == "r" || "$key" == "R" ]] || return 0
+  done
+}
+
+run_projects() {
+  local id=""
+  id="$(pick_channel aikya-projects projects project-preview "Project" "2..")" || return 0
+  cd -- "$cwd"
+  exec "$CONF/scripts/aikya-tv" project-open "$id"
+}
+
+run_issues() {
+  local id=""
+  id="$(pick_channel aikya-issues issues issue-preview "Issue" "2..")" || return 0
+  local key=""
+  key="$(cd -- "$cwd" && "$CONF/scripts/aikya-tv" issue-resolve "$id" 2>/dev/null || true)"
+  if [[ -z "$key" ]]; then
+    wait_key
+    return 0
+  fi
+
+  clear 2>/dev/null || true
+  (cd -- "$cwd" && "$CONF/scripts/aikya-tv" issue-preview "$id") || true
+  printf '\nActions for %s:\n' "$key"
+  printf '  [i] Inspect JSON/details   [s] Work start (in_progress)\n'
+  printf '  [t] Transition status      [e] Open linked files in Neovim\n'
+  printf '  [q] Close\n'
+  printf 'Choice [i/s/t/e/q]: '
+  local act=""
+  if [[ -t 0 ]]; then
+    IFS= read -r -n1 act || true
+  elif [[ -r /dev/tty ]]; then
+    IFS= read -r -n1 act </dev/tty || true
+  fi
+  printf '\n'
+  case "$act" in
+    i|I)
+      clear 2>/dev/null || true
+      if have aikya; then
+        aikya --project "$cwd" issue show "$key" || true
+      fi
+      wait_key
+      ;;
+    s|S)
+      (cd -- "$cwd" && "$CONF/scripts/aikya-tv" issue-start "$id") || true
+      wait_key
+      ;;
+    t|T)
+      printf 'New status [open / in_progress / blocked / done]: '
+      local st=""
+      if [[ -t 0 ]]; then
+        IFS= read -r st || true
+      elif [[ -r /dev/tty ]]; then
+        IFS= read -r st </dev/tty || true
+      fi
+      if [[ -n "$st" ]]; then
+        (cd -- "$cwd" && "$CONF/scripts/aikya-tv" issue-status "$id" "$st") || true
+      fi
+      wait_key
+      ;;
+    e|E)
+      (cd -- "$cwd" && "$CONF/scripts/aikya-tv" issue-files "$id") || true
+      ;;
+    *)
+      ;;
+  esac
+}
+
+run_lifecycle() {
+  clear 2>/dev/null || true
+  if ! have aikya; then
+    note "aikya CLI is not installed on PATH (lifecycle management unavailable on this host)"
+    wait_key
+    return 0
+  fi
+  printf '\033[1;35mAIKYA Lifecycle Gate Check (%s)\033[0m\n\n' "$cwd"
+  aikya --project "$cwd" lifecycle check || true
+  printf '\n'
+  if confirm_yes "Advance lifecycle phase now?"; then
+    aikya --project "$cwd" lifecycle advance || true
+    wait_key
+  else
+    wait_key
+  fi
+}
+
+run_tasks() {
+  local id=""
+  id="$(pick_channel aikya-tasks tasks task-preview "Task" "2..")" || return 0
+  clear 2>/dev/null || true
+  (cd -- "$cwd" && "$CONF/scripts/aikya-tv" task-preview "$id") || true
+  printf '\n'
+  if confirm_yes "Execute selected toolchain task?"; then
+    (cd -- "$cwd" && "$CONF/scripts/aikya-tv" task-run "$id") || true
+    wait_key
+  fi
+}
+
+run_milestones() {
+  local id=""
+  id="$(pick_channel aikya-milestones milestones milestone-preview "Milestone" "2..")" || {
+    if have aikya; then
+      clear 2>/dev/null || true
+      aikya --project "$cwd" milestone list || true
+      echo
+      aikya --project "$cwd" deliverable list || true
+    fi
+    wait_key
+    return 0
+  }
+  clear 2>/dev/null || true
+  (cd -- "$cwd" && "$CONF/scripts/aikya-tv" milestone-preview "$id") || true
+  wait_key
+}
+
+run_editor() {
+  local helper="$CONF/scripts/editor"
+  local pane="${TMUX_ORIGIN_PANE:-}"
+  if [[ -x "$helper" ]]; then
+    local -a args=(--create --cwd "$cwd")
+    [[ "$pane" =~ ^%[0-9]+$ ]] && args+=(--pane "$pane")
+    exec "$helper" "${args[@]}"
+  fi
+  have nvim && exec nvim -- "$cwd"
+  note "neither managed editor helper nor nvim is available"
+  wait_key
+}
+
+run_doctor() {
+  clear 2>/dev/null || true
+  if have aikya; then
+    printf '\033[1;35mAIKYA CLI Health (aikya doctor)\033[0m\n'
+    aikya --project "$cwd" doctor || true
+    printf '\n'
+  else
+    printf '\033[33maikya CLI not found on PATH (remote/minimal host mode)\033[0m\n\n'
+  fi
+  if [[ -x "$CONF/scripts/healthcheck" ]]; then
+    "$CONF/scripts/healthcheck" || true
+  fi
+  wait_key
+}
+
+run_menu() {
+  printf 'AIKYA Hub (%s)\n' "$cwd"
+  printf '  1) Project Dashboard\n'
+  printf '  2) Project & Workspace Switcher\n'
+  printf '  3) Issues & Ready Work\n'
+  printf '  4) Lifecycle Gate & Transition\n'
+  printf '  5) Task Runner\n'
+  printf '  6) Milestones & Deliverables\n'
+  printf '  7) Managed Editor\n'
+  printf '  8) Git Workbench\n'
+  printf '  9) Environment Health\n'
+  printf '  q) Quit\n'
+  printf 'Select [1-9, q]: '
+  local c=""
+  if [[ -t 0 ]]; then
+    IFS= read -r -n1 c || true
+  elif [[ -r /dev/tty ]]; then
+    IFS= read -r -n1 c </dev/tty || true
+  fi
+  printf '\n'
+  case "$c" in
+    1) run_dashboard ;;
+    2) run_projects ;;
+    3) run_issues ;;
+    4) run_lifecycle ;;
+    5) run_tasks ;;
+    6) run_milestones ;;
+    7) run_editor ;;
+    8) [[ -x "$CONF/scripts/git-workbench" ]] && exec "$CONF/scripts/git-workbench" "$cwd" ;;
+    9) run_doctor ;;
+    *) return 0 ;;
+  esac
+}
+
+case "$mode" in
+  dashboard)  run_dashboard ;;
+  projects)   run_projects ;;
+  issues)     run_issues ;;
+  lifecycle)  run_lifecycle ;;
+  tasks)      run_tasks ;;
+  milestones) run_milestones ;;
+  editor)     run_editor ;;
+  doctor)     run_doctor ;;
+  menu)       run_menu ;;
+  *)
+    note "unknown mode: $mode"
+    exit 2
+    ;;
+esac

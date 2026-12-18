@@ -22,6 +22,7 @@
 #
 # Usage:
 #   editor [--create] [--pane PANE | --session-name NAME] [--cwd DIR]
+#          [--line N] [--column N]
 #          [--focus] [--dashboard] [--dry-run] [--print-metadata] [--] FILE...
 set -euo pipefail
 CONF="${TMUX_CONF:-$HOME/.config/tmux}"
@@ -32,22 +33,27 @@ die() { printf 'editor: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat >&2 <<'EOF'
 editor [--create] [--pane PANE | --session-name NAME] [--cwd DIR]
+       [--line N] [--column N]
        [--focus] [--dashboard] [--dry-run] [--print-metadata] [--] FILE...
   --create          allow starting a managed editor window
   --pane PANE       explicit origin pane (inside tmux only)
   --session-name N  explicit target session (works outside tmux)
+  --line N          1-based line number to jump to on first file
+  --column N        1-based column number to jump to on first file
   --dry-run         describe the routed action without running anything
 EOF
 }
 
 create=0; focus=0; dry_run=0; want_meta=0
-pane=""; session_name=""; cwd=""
+pane=""; session_name=""; cwd=""; line=0; col=0
 while (($#)); do
   case "$1" in
     --create)    create=1; shift ;;
     --pane)      pane="${2:?missing pane id}"; shift 2 ;;
     --session-name) session_name="${2:?missing session name}"; shift 2 ;;
     --cwd)       cwd="${2:?missing directory}"; shift 2 ;;
+    --line)      [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "invalid line: ${2:-}"; line="$2"; shift 2 ;;
+    --column)    [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "invalid column: ${2:-}"; col="$2"; shift 2 ;;
     --focus)     focus=1; shift ;;
     --dashboard) shift ;; # no files means the normal dashboard; accepted for compatibility
     --dry-run)   dry_run=1; shift ;;
@@ -73,6 +79,10 @@ local_editor() {
     exit 0
   fi
   if ((${#files[@]})); then
+    if ((line > 0)); then
+      local c=$((col > 0 ? col : 1))
+      exec nvim "+call cursor(${line},${c})" -- "${files[@]}"
+    fi
     exec nvim -- "${files[@]}"
   else
     exec nvim
@@ -212,7 +222,8 @@ if metadata_valid; then
       # client passes them as string arguments to nvim_exec_lua instead.
       rpc_client="$CONF/scripts/editor-rpc.lua"
       [[ -f "$rpc_client" ]] || die "missing editor RPC client: $rpc_client"
-      nvim --headless -u NONE -i NONE -l "$rpc_client" "$m_sock" "${files[@]}" \
+      AIKYA_RPC_LINE="$line" AIKYA_RPC_COL="$col" \
+        nvim --headless -u NONE -i NONE -l "$rpc_client" "$m_sock" "${files[@]}" \
         || die "failed to forward files to the live editor"
     fi
   fi

@@ -42,12 +42,19 @@ fi
 cd -- "$cwd" 2>/dev/null || true
 
 tv_bin="$(command -v tv 2>/dev/null || true)"
-if [[ -z "$tv_bin" ]]; then
-  note "television (tv) is not installed; install tv or use Prefix . (fzf palette)"
+fzf_bin="$(command -v fzf 2>/dev/null || true)"
+if [[ -z "$tv_bin" && -z "$fzf_bin" ]]; then
+  note "television (tv) and fzf are not installed; install tv or fzf"
   if [[ -t 0 && -t 1 && "${TV_POPUP_NO_WAIT:-0}" != "1" ]]; then
     printf 'Press Enter to close...' >&2
     read -r -t 5 _ || true
   fi
+  exit 0
+fi
+
+# Non-TTY guard before invoking tv/fzf (analogous to palette / notes-picker).
+if [[ "${TV_ASSUME_TTY:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
+  note "needs an interactive terminal; nothing changed"
   exit 0
 fi
 
@@ -64,25 +71,86 @@ do
   fi
 done
 
-tv_args=()
-if [[ -n "$tv_dir" ]]; then
-  tv_args+=(--config-file "$tv_dir/config.toml")
-  [[ -d "$tv_dir/cable" ]] && tv_args+=(--cable-dir "$tv_dir/cable")
-fi
-[[ -n "$channel" ]] && tv_args+=("$channel")
-
-# Non-TTY guard before invoking tv (analogous to palette / notes-picker).
-if [[ "${TV_ASSUME_TTY:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
-  note "needs an interactive terminal; nothing changed"
-  exit 0
-fi
-
 root="$(integration_runtime_root)" || exit 1
 out_file="$(mktemp "$root/tv-out.XXXXXX")" || exit 1
 trap 'rm -f -- "$out_file"' EXIT
 
-# Allow cancellation (Esc / Ctrl-C -> 130/1) to exit cleanly.
-"$tv_bin" "${tv_args[@]}" >"$out_file" || true
+run_fzf_fallback() {
+  local ch="${1:-files}"
+  local h="$CONF/scripts/aikya-tv"
+  case "$ch" in
+    projects|aikya-projects)
+      [[ -x "$CONF/scripts/aikya-hub" ]] && exec "$CONF/scripts/aikya-hub" projects "$cwd"
+      ;;
+    aikya-issues)
+      [[ -x "$CONF/scripts/aikya-hub" ]] && exec "$CONF/scripts/aikya-hub" issues "$cwd"
+      ;;
+    aikya-tasks|tasks)
+      [[ -x "$CONF/scripts/aikya-hub" ]] && exec "$CONF/scripts/aikya-hub" tasks "$cwd"
+      ;;
+    aikya-milestones)
+      [[ -x "$CONF/scripts/aikya-hub" ]] && exec "$CONF/scripts/aikya-hub" milestones "$cwd"
+      ;;
+    notes)
+      [[ -x "$CONF/scripts/notes-picker" ]] && exec "$CONF/scripts/notes-picker"
+      ;;
+    git-*)
+      [[ -x "$CONF/scripts/git-workbench" ]] && exec "$CONF/scripts/git-workbench" --dir "$cwd"
+      ;;
+    tmux-sessions)
+      tmux list-sessions -F '#{session_name}' 2>/dev/null \
+        | SHELL=/bin/sh "$fzf_bin" --reverse --height=100% --prompt='tmux-sessions ❯ ' >"$out_file" || true
+      return 0
+      ;;
+    tmux-windows)
+      tmux list-windows -a -F '#{session_name}:#{window_index}'$'\t''#{window_name}' 2>/dev/null \
+        | SHELL=/bin/sh "$fzf_bin" --delimiter=$'\t' --reverse --height=100% --prompt='tmux-windows ❯ ' \
+        | cut -f1 >"$out_file" || true
+      return 0
+      ;;
+    dirs)
+      if [[ -x "$h" ]]; then
+        "$h" dirs-source default \
+          | SHELL=/bin/sh "$fzf_bin" --delimiter=$'\t' --with-nth=2.. --reverse --height=100% \
+              --prompt='dirs ❯ ' --preview="'$h' dirs-preview {1}" \
+          | cut -f2 >"$out_file" || true
+        return 0
+      fi
+      ;;
+    code)
+      if [[ -x "$h" ]]; then
+        channel="code"
+        "$h" code-source default \
+          | SHELL=/bin/sh "$fzf_bin" --ansi --delimiter=$'\t' --with-nth=3.. --reverse --height=100% \
+              --prompt='code ❯ ' --preview="'$h' code-preview {1}" \
+          | cut -f1 >"$out_file" || true
+        return 0
+      fi
+      ;;
+    *)
+      if [[ -x "$h" ]]; then
+        "$h" files-source default \
+          | SHELL=/bin/sh "$fzf_bin" --delimiter=$'\t' --with-nth=2.. --reverse --height=100% \
+              --prompt='files ❯ ' --preview="'$h' files-preview {1}" \
+          | cut -f2 >"$out_file" || true
+        return 0
+      fi
+      ;;
+  esac
+}
+
+if [[ -n "$tv_bin" ]]; then
+  tv_args=()
+  if [[ -n "$tv_dir" ]]; then
+    tv_args+=(--config-file "$tv_dir/config.toml")
+    [[ -d "$tv_dir/cable" ]] && tv_args+=(--cable-dir "$tv_dir/cable")
+  fi
+  [[ -n "$channel" ]] && tv_args+=("$channel")
+  # Allow cancellation (Esc / Ctrl-C -> 130/1) to exit cleanly.
+  "$tv_bin" "${tv_args[@]}" >"$out_file" || true
+else
+  run_fzf_fallback "${channel:-files}"
+fi
 
 [[ -s "$out_file" ]] || exit 0
 
@@ -93,19 +161,91 @@ done <"$out_file"
 
 ((${#selections[@]})) || exit 0
 
-# Helper to route files verbatim without --create.
+# Helper to route files verbatim via aikya editor open -> scripts/editor -> nvim (no --create).
 route_files() {
+  local jump_line="" jump_col=""
+  while (($#)); do
+    case "$1" in
+      --line) jump_line="${2:-}"; shift 2 ;;
+      --column) jump_col="${2:-}"; shift 2 ;;
+      --) shift; break ;;
+      *) break ;;
+    esac
+  done
   (($#)) || return 0
+
+  if command -v aikya >/dev/null 2>&1; then
+    local -a a_args=(editor open)
+    [[ -n "$pane" ]] && a_args+=(--pane "$pane")
+    [[ "$jump_line" =~ ^[1-9][0-9]*$ ]] && a_args+=(--line "$jump_line")
+    [[ "$jump_col" =~ ^[1-9][0-9]*$ ]] && a_args+=(--column "$jump_col")
+    a_args+=(-- "$@")
+    local rc=0
+    if aikya "${a_args[@]}"; then
+      exit 0
+    else
+      rc=$?
+      (( rc != 3 )) && exit "$rc"
+    fi
+  fi
+
   local helper="$CONF/scripts/editor"
   if [[ -x "$helper" ]]; then
-    if [[ -n "$pane" ]]; then
-      exec "$helper" --focus --pane "$pane" -- "$@"
-    fi
-    exec "$helper" --focus -- "$@"
+    local -a e_args=(--focus)
+    [[ -n "$pane" ]] && e_args+=(--pane "$pane")
+    [[ "$jump_line" =~ ^[1-9][0-9]*$ ]] && e_args+=(--line "$jump_line")
+    [[ "$jump_col" =~ ^[1-9][0-9]*$ ]] && e_args+=(--column "$jump_col")
+    e_args+=(-- "$@")
+    exec "$helper" "${e_args[@]}"
   fi
   command -v nvim >/dev/null 2>&1 || { note "editor helper and nvim are unavailable"; exit 1; }
+  if (($# == 1)) && [[ "$jump_line" =~ ^[1-9][0-9]*$ ]]; then
+    local c=1
+    [[ "$jump_col" =~ ^[1-9][0-9]*$ ]] && c="$jump_col"
+    exec nvim "+call cursor($jump_line,$c)" -- "$1"
+  fi
   exec nvim -- "$@"
 }
+
+# Resolve opaque integer IDs produced by `git-status` and `code` channels via aikya-tv.
+if [[ "$channel" == "git-status" && -x "$CONF/scripts/aikya-tv" ]]; then
+  resolved_sel=()
+  for s in "${selections[@]}"; do
+    if [[ "$s" =~ ^[0-9]+$ ]] && [[ ! -e "$s" ]]; then
+      while IFS= read -r -d '' rp; do
+        [[ -n "$rp" ]] && resolved_sel+=("$rp")
+      done < <("$CONF/scripts/aikya-tv" git-status-resolve "$s" 2>/dev/null || true)
+    else
+      resolved_sel+=("$s")
+    fi
+  done
+  ((${#resolved_sel[@]})) && selections=("${resolved_sel[@]}")
+elif [[ "$channel" == "code" && ${#selections[@]} -eq 1 && -x "$CONF/scripts/aikya-tv" ]]; then
+  s="${selections[0]}"
+  if [[ "$s" =~ ^[0-9]+$ ]] && [[ ! -e "$s" ]]; then
+    mapfile -d '' code_parts < <("$CONF/scripts/aikya-tv" code-resolve "$s" 2>/dev/null || true) || true
+    if ((${#code_parts[@]} >= 1)) && [[ -n "${code_parts[0]}" ]]; then
+      route_files --line "${code_parts[1]:-1}" --column "${code_parts[2]:-1}" -- "${code_parts[0]}"
+    fi
+  fi
+elif [[ "$channel" == "aikya-projects" && ${#selections[@]} -eq 1 && -x "$CONF/scripts/aikya-tv" ]]; then
+  s="${selections[0]}"
+  if [[ "$s" =~ ^[0-9]+$ ]]; then
+    exec "$CONF/scripts/aikya-tv" project-open "$s"
+  fi
+elif [[ "$channel" == "aikya-issues" && ${#selections[@]} -eq 1 && -x "$CONF/scripts/aikya-tv" ]]; then
+  s="${selections[0]}"
+  if [[ "$s" =~ ^[0-9]+$ ]]; then
+    "$CONF/scripts/aikya-tv" issue-preview "$s"
+    exit 0
+  fi
+elif [[ "$channel" == "aikya-tasks" && ${#selections[@]} -eq 1 && -x "$CONF/scripts/aikya-tv" ]]; then
+  s="${selections[0]}"
+  if [[ "$s" =~ ^[0-9]+$ ]]; then
+    "$CONF/scripts/aikya-tv" task-preview "$s"
+    exit 0
+  fi
+fi
 
 # Handle single non-file routing targets (directories, tmux sessions/windows).
 if ((${#selections[@]} == 1)); then
@@ -134,9 +274,11 @@ if ((${#selections[@]} == 1)); then
       tmux switch-client -t "$sel"
       exit 0
     fi
-    # Handle `file:line` or `file:line:col` output if code channel emits line numbers.
-    if [[ "$sel" =~ ^(.+):([0-9]+)(:[0-9]+)?$ && -f "${BASH_REMATCH[1]}" ]]; then
-      route_files "${BASH_REMATCH[1]}"
+    # Handle `file:line` or `file:line:col` output if code channel emits line numbers directly.
+    if [[ "$sel" =~ ^(.+):([0-9]+):([0-9]+)$ && -f "${BASH_REMATCH[1]}" ]]; then
+      route_files --line "${BASH_REMATCH[2]}" --column "${BASH_REMATCH[3]}" -- "${BASH_REMATCH[1]}"
+    elif [[ "$sel" =~ ^(.+):([0-9]+)$ && -f "${BASH_REMATCH[1]}" ]]; then
+      route_files --line "${BASH_REMATCH[2]}" -- "${BASH_REMATCH[1]}"
     fi
   fi
 fi
