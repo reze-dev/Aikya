@@ -145,6 +145,21 @@ pub fn resolve_project_with_runner(
     let (root, start_dir, worktree, fs_git_found) = resolve_root_and_worktree(start, runner)?;
     let is_git = worktree.is_some() || fs_git_found;
 
+    let worktree = if let Some(wt) = worktree {
+        Some(wt)
+    } else if fs_git_found {
+        CliGitAdapter::new(runner)
+            .resolve_worktree(&root)
+            .ok()
+            .and_then(|mut wt| {
+                let canon_top = fs::canonicalize(&wt.top_level).ok()?;
+                wt.top_level = canon_top;
+                Some(wt)
+            })
+    } else {
+        None
+    };
+
     let manifest_candidate = root.join(".aikya.toml");
     let manifest_path = manifest_candidate.is_file().then_some(manifest_candidate);
     let db_candidate = root.join(".aikya.db");
@@ -268,26 +283,31 @@ fn resolve_root_and_worktree(
         .or_else(|| has_aikya_marker(&start_dir).then(|| start_dir.clone()));
 
     // 2. Git worktree root within forbidden ancestor boundaries (`$HOME`, `/tmp`, `/`).
+    // If an AIKYA marker was already found, skip spawning `git` unless worktree metadata is needed.
     let fs_git_root = ancestors.iter().find(|dir| dir.join(".git").exists()).cloned();
-    let worktree = CliGitAdapter::new(runner)
-        .resolve_worktree(&start_dir)
-        .ok()
-        .and_then(|mut wt| {
-            let canon_top = fs::canonicalize(&wt.top_level).ok()?;
-            if is_boundary(&canon_top, &boundaries) || !start_dir.starts_with(&canon_top) {
-                return None;
-            }
-            wt.top_level = canon_top;
-            Some(wt)
-        });
+    if let Some(root) = aikya_root {
+        return Ok((root, start_dir, None, fs_git_root.is_some()));
+    }
+    let worktree = if fs_git_root.is_some() {
+        CliGitAdapter::new(runner)
+            .resolve_worktree(&start_dir)
+            .ok()
+            .and_then(|mut wt| {
+                let canon_top = fs::canonicalize(&wt.top_level).ok()?;
+                if is_boundary(&canon_top, &boundaries) || !start_dir.starts_with(&canon_top) {
+                    return None;
+                }
+                wt.top_level = canon_top;
+                Some(wt)
+            })
+    } else {
+        None
+    };
     let git_root = worktree
         .as_ref()
         .map(|w| w.top_level.clone())
         .or_else(|| fs_git_root.clone());
 
-    if let Some(root) = aikya_root {
-        return Ok((root, start_dir, worktree, fs_git_root.is_some()));
-    }
     if let Some(root) = git_root {
         return Ok((root, start_dir, worktree, true));
     }
