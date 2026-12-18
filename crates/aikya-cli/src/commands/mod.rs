@@ -26,6 +26,12 @@ use crate::output::{print_json, OutputMode};
 pub const MANIFEST_FILENAME: &str = ".aikya.toml";
 pub const DB_FILENAME: &str = ".aikya.db";
 
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use crate::commands::init::tests::{
+    env_lock as test_env_lock, ScopedEnv as TestScopedEnv,
+};
+
 pub fn dispatch(cli: Cli) -> Result<(), CliError> {
     if cli.json && cli.tsv {
         return Err(CliError::InvalidArgs(
