@@ -57,8 +57,8 @@
 | `prefix` | `Prefix ,` | Rename current window | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix <` | Swap window left | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix >` | Swap window right | `tmux/conf/keymaps.conf` |
-| `prefix` | `Prefix &` | Kill current window | `tmux/conf/keymaps.conf` |
-| `prefix` | `Prefix x` | Kill current pane | `tmux/conf/keymaps.conf` |
+| `prefix` | `Prefix &` | Kill current window (with confirmation) | `tmux/conf/keymaps.conf` |
+| `prefix` | `Prefix x` | Kill current pane (with confirmation) | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix z` | Toggle pane zoom | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix b` | Break pane into new window | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix J` | Join pane to target window | `tmux/conf/keymaps.conf` |
@@ -74,6 +74,7 @@
 | `prefix` | `Prefix u` | Theme menu invoking theme-switch dark\|light | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix P` | Toggle synchronize-panes | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix a` | App launcher popup | `tmux/conf/keymaps.conf` |
+| `prefix` | `Prefix A` | AIKYA workstation hub menu (dashboard, projects, issues, lifecycle, tasks, milestones, editor, git, doctor) | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix D` | Workstation dashboard popup | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix t` | Scratch shell popup | `tmux/conf/keymaps.conf` |
 | `prefix` | `Prefix v` | Visual playground popup | `tmux/conf/keymaps.conf` |
