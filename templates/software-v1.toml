@@ -1,8 +1,8 @@
 schema_version = 1
 id = "software-v1"
-name = "Software Engineering v1"
+name = "Software Engineering Lifecycle"
 version = 1
-description = "Eleven-phase software engineering lifecycle with verification gates and reopen paths."
+description = "Eleven-phase software delivery lifecycle with gates and reopen transitions."
 initial_phase = "initiation"
 terminal_phases = ["closure"]
 
@@ -10,7 +10,7 @@ terminal_phases = ["closure"]
 id = "initiation"
 name = "Initiation"
 order = 1
-description = "Establish project scope, governance, and initial ownership."
+description = "Define project scope, ownership, and charter."
 required_deliverables = ["project-charter"]
 terminal = false
 
@@ -43,7 +43,7 @@ id = "initialization"
 name = "Initialization"
 order = 5
 description = "Bootstrap repository layout, toolchain manifests, and test fixtures."
-required_deliverables = ["workspace-skeleton"]
+required_deliverables = ["workspace-baseline"]
 terminal = false
 
 [[phases]]
@@ -75,7 +75,7 @@ id = "release"
 name = "Release"
 order = 9
 description = "Package artifacts, tag version, and publish release notes."
-required_deliverables = ["release-artifact"]
+required_deliverables = ["release-manifest"]
 terminal = false
 
 [[phases]]
@@ -83,7 +83,7 @@ id = "maintenance"
 name = "Maintenance"
 order = 10
 description = "Monitor released software and triage operational defects."
-required_deliverables = []
+required_deliverables = ["operations-log"]
 terminal = false
 
 [[phases]]
@@ -95,21 +95,21 @@ required_deliverables = ["closure-summary"]
 terminal = true
 
 [[transitions]]
-id = "initiation-to-requirements"
+id = "approve-initiation"
 name = "Approve Initiation"
 from = "initiation"
 to = "requirements"
 kind = "forward"
 requires_approval = true
-approval_role = "sponsor"
+approval_role = "maintainer"
 required_deliverables = ["project-charter"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Advance from initiation after charter approval."
+min_passed_workflows = []
+description = "Advance from Initiation to Requirements."
 
 [[transitions]]
-id = "requirements-to-planning"
-name = "Freeze Requirements"
+id = "approve-requirements"
+name = "Approve Requirements"
 from = "requirements"
 to = "planning"
 kind = "forward"
@@ -117,25 +117,12 @@ requires_approval = true
 approval_role = "product"
 required_deliverables = ["requirements-spec"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Advance from requirements to milestone planning."
+min_passed_workflows = []
+description = "Advance from Requirements to Planning."
 
 [[transitions]]
-id = "requirements-back-to-initiation"
-name = "Revise Scope"
-from = "requirements"
-to = "initiation"
-kind = "backward"
-requires_approval = false
-approval_role = ""
-required_deliverables = []
-required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to initiation when scope requires revision."
-
-[[transitions]]
-id = "planning-to-design"
-name = "Approve Plan"
+id = "approve-planning"
+name = "Approve Planning"
 from = "planning"
 to = "design"
 kind = "forward"
@@ -143,24 +130,11 @@ requires_approval = true
 approval_role = "lead"
 required_deliverables = ["delivery-plan"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Advance from planning to architecture design."
+min_passed_workflows = []
+description = "Advance from Planning to Design."
 
 [[transitions]]
-id = "planning-back-to-requirements"
-name = "Clarify Requirements"
-from = "planning"
-to = "requirements"
-kind = "backward"
-requires_approval = false
-approval_role = ""
-required_deliverables = []
-required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to requirements when planning exposes gaps."
-
-[[transitions]]
-id = "design-to-initialization"
+id = "approve-design"
 name = "Approve Design"
 from = "design"
 to = "initialization"
@@ -169,37 +143,24 @@ requires_approval = true
 approval_role = "architect"
 required_deliverables = ["architecture-spec"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Advance from design to repository initialization."
+min_passed_workflows = []
+description = "Advance from Design to Initialization."
 
 [[transitions]]
-id = "design-back-to-planning"
-name = "Adjust Plan"
-from = "design"
-to = "planning"
-kind = "backward"
-requires_approval = false
-approval_role = ""
-required_deliverables = []
-required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to planning when design impacts schedule."
-
-[[transitions]]
-id = "initialization-to-development"
-name = "Start Development"
+id = "complete-initialization"
+name = "Complete Initialization"
 from = "initialization"
 to = "development"
 kind = "forward"
 requires_approval = false
 approval_role = ""
-required_deliverables = ["workspace-skeleton"]
+required_deliverables = ["workspace-baseline"]
 required_work_items_closed = false
-min_passed_workflows = 1
-description = "Enter development once workspace builds and checks pass."
+min_passed_workflows = ["check"]
+description = "Enter Development after baseline workspace check succeeds."
 
 [[transitions]]
-id = "development-to-verification"
+id = "submit-for-verification"
 name = "Submit For Verification"
 from = "development"
 to = "verification"
@@ -208,38 +169,25 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["implementation-diff"]
 required_work_items_closed = true
-min_passed_workflows = 1
-description = "Advance to verification when development items close."
+min_passed_workflows = ["build", "test"]
+description = "Advance to Verification after build and test workflows succeed."
 
 [[transitions]]
-id = "verification-to-review"
-name = "Pass Verification"
+id = "submit-for-review"
+name = "Submit For Review"
 from = "verification"
 to = "review"
 kind = "forward"
-requires_approval = true
-approval_role = "qa"
-required_deliverables = ["verification-report"]
-required_work_items_closed = true
-min_passed_workflows = 1
-description = "Advance to review after verification checks pass."
-
-[[transitions]]
-id = "verification-back-to-development"
-name = "Return To Development"
-from = "verification"
-to = "development"
-kind = "backward"
 requires_approval = false
 approval_role = ""
-required_deliverables = []
-required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to development when verification finds defects."
+required_deliverables = ["verification-report"]
+required_work_items_closed = true
+min_passed_workflows = ["test", "lint"]
+description = "Advance to Review after test and lint workflows succeed."
 
 [[transitions]]
-id = "review-to-release"
-name = "Approve Release Candidate"
+id = "approve-release"
+name = "Approve Release"
 from = "review"
 to = "release"
 kind = "forward"
@@ -247,12 +195,51 @@ requires_approval = true
 approval_role = "reviewer"
 required_deliverables = ["review-record"]
 required_work_items_closed = true
-min_passed_workflows = 1
-description = "Advance to release after peer review approval."
+min_passed_workflows = ["test", "lint"]
+description = "Advance to Release after peer review approval and checks pass."
 
 [[transitions]]
-id = "review-back-to-development"
-name = "Request Rework"
+id = "enter-maintenance"
+name = "Enter Maintenance"
+from = "release"
+to = "maintenance"
+kind = "forward"
+requires_approval = false
+approval_role = ""
+required_deliverables = ["release-manifest"]
+required_work_items_closed = true
+min_passed_workflows = []
+description = "Enter Maintenance after release publication."
+
+[[transitions]]
+id = "close-project"
+name = "Close Project"
+from = "maintenance"
+to = "closure"
+kind = "forward"
+requires_approval = true
+approval_role = "sponsor"
+required_deliverables = ["operations-log"]
+required_work_items_closed = true
+min_passed_workflows = []
+description = "Close project lifecycle after maintenance wrap-up."
+
+[[transitions]]
+id = "rework-verification"
+name = "Rework Verification"
+from = "verification"
+to = "development"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Development when verification detects defects."
+
+[[transitions]]
+id = "rework-review"
+name = "Rework Review"
 from = "review"
 to = "development"
 kind = "backward"
@@ -260,51 +247,25 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to development when review requests changes."
+min_passed_workflows = []
+description = "Return to Development when review requests changes."
 
 [[transitions]]
-id = "release-to-maintenance"
-name = "Complete Release"
-from = "release"
-to = "maintenance"
-kind = "forward"
-requires_approval = true
-approval_role = "release-manager"
-required_deliverables = ["release-artifact"]
-required_work_items_closed = true
-min_passed_workflows = 1
-description = "Enter maintenance after release publication."
-
-[[transitions]]
-id = "release-back-to-verification"
-name = "Abort Release"
-from = "release"
-to = "verification"
+id = "redesign-from-review"
+name = "Redesign From Review"
+from = "review"
+to = "design"
 kind = "backward"
-requires_approval = false
-approval_role = ""
+requires_approval = true
+approval_role = "architect"
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to verification when release validation fails."
+min_passed_workflows = []
+description = "Return to Design when review exposes architectural changes."
 
 [[transitions]]
-id = "maintenance-to-closure"
-name = "Enter Closure"
-from = "maintenance"
-to = "closure"
-kind = "forward"
-requires_approval = true
-approval_role = "sponsor"
-required_deliverables = []
-required_work_items_closed = true
-min_passed_workflows = 0
-description = "Close project lifecycle after maintenance window."
-
-[[transitions]]
-id = "maintenance-back-to-development"
-name = "Start Maintenance Patch"
+id = "hotfix-development"
+name = "Hotfix Development"
 from = "maintenance"
 to = "development"
 kind = "backward"
@@ -312,11 +273,11 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to development for maintenance patches."
+min_passed_workflows = []
+description = "Return to Development for maintenance fixes."
 
 [[transitions]]
-id = "closure-reopen-maintenance"
+id = "reopen-maintenance"
 name = "Reopen Maintenance"
 from = "closure"
 to = "maintenance"
@@ -325,12 +286,12 @@ requires_approval = true
 approval_role = "sponsor"
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Reopen closed project into maintenance."
+min_passed_workflows = []
+description = "Reopen closed project into Maintenance."
 
 [[transitions]]
-id = "closure-reopen-initiation"
-name = "Reopen Next Cycle"
+id = "reopen-initiation"
+name = "Reopen Initiation"
 from = "closure"
 to = "initiation"
 kind = "reopen"
@@ -338,5 +299,5 @@ requires_approval = true
 approval_role = "sponsor"
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Reopen closed project for a new release cycle."
+min_passed_workflows = []
+description = "Reopen closed project into Initiation for a new cycle."
