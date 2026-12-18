@@ -13,12 +13,15 @@ explicit_target=0
 
 if [[ -n "$target" ]]; then
   explicit_target=1
-  info="$(tmux display-message -p -t "$target" '#{pane_current_path}	#{session_id}	#{window_id}' 2>/dev/null || true)"
+  path="$(tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null || true)"
+  session_id="$(tmux display-message -p -t "$target" '#{session_id}' 2>/dev/null || true)"
+  window_id="$(tmux display-message -p -t "$target" '#{window_id}' 2>/dev/null || true)"
 else
-  info="$(tmux display-message -p '#{pane_current_path}	#{session_id}	#{window_id}' 2>/dev/null || true)"
+  path="$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || true)"
+  session_id="$(tmux display-message -p '#{session_id}' 2>/dev/null || true)"
+  window_id="$(tmux display-message -p '#{window_id}' 2>/dev/null || true)"
 fi
 
-IFS=$'\t' read -r path session_id window_id <<<"$info"
 [[ -n "$path" && -d "$path" ]] || exit 0
 
 branch=""

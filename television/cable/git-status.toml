@@ -1,72 +1,27 @@
 [metadata]
 name = "git-status"
-description = "Browse modified, staged, and untracked Git files with delta/difft previews (read-only)"
+description = "Browse modified, staged, and untracked Git files with delta/difft previews (NUL porcelain + opaque ID)"
 
 [source]
 command = '''
-if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -c core.quotepath=false status --porcelain=v1 -uall 2>/dev/null | awk '{
-    st = substr($0, 1, 2)
-    p = substr($0, 4)
-    sub(/^.* -> /, "", p)
-    gsub(/^"/, "", p); gsub(/"$/, "", p)
-    printf "%s\t%s\n", st, p
-  }'
+h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"
+if [ -x "$h" ]; then
+  exec "$h" git-status-source
 fi
 '''
 no_sort = true
-display = '{split:\t:0}  {split:\t:1}'
-output = '{split:\t:1}'
+display = '{split:\t:1}  {split:\t:2}'
+output = '{split:\t:0}'
 
 [preview]
 command = [
   { name = "Delta", run = '''
-p='{split:\t:1}'
-st='{split:\t:0}'
-root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-f="$root/$p"
-if [ "$st" = "??" ]; then
-  if command -v bat >/dev/null 2>&1; then
-    bat -n --color=always --line-range=:250 -- "$f"
-  else
-    head -n 250 -- "$f" 2>/dev/null || ls -la -- "$f"
-  fi
-  exit 0
-fi
-diff_out="$(git -C "$root" diff --color=always HEAD -- "$p" 2>/dev/null || git -C "$root" diff --color=always -- "$p" 2>/dev/null || true)"
-if [ -z "$diff_out" ]; then
-  diff_out="$(git -C "$root" diff --cached --color=always -- "$p" 2>/dev/null || true)"
-fi
-if [ -n "$diff_out" ]; then
-  if command -v delta >/dev/null 2>&1; then
-    printf "%s\n" "$diff_out" | delta --paging=never
-  else
-    printf "%s\n" "$diff_out"
-  fi
-elif command -v bat >/dev/null 2>&1 && [ -f "$f" ]; then
-  bat -n --color=always --line-range=:250 -- "$f"
-else
-  head -n 250 -- "$f" 2>/dev/null || true
-fi
+h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"
+[ -x "$h" ] && exec "$h" git-status-preview delta {split:\t:0}
 ''' },
   { name = "Difft", run = '''
-p='{split:\t:1}'
-st='{split:\t:0}'
-root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-f="$root/$p"
-if [ "$st" = "??" ]; then
-  if command -v bat >/dev/null 2>&1; then
-    bat -n --color=always --line-range=:250 -- "$f"
-  else
-    head -n 250 -- "$f" 2>/dev/null || true
-  fi
-  exit 0
-fi
-if command -v difft >/dev/null 2>&1; then
-  out="$(git -C "$root" -c diff.external=difft diff HEAD -- "$p" 2>/dev/null || git -C "$root" -c diff.external=difft diff -- "$p" 2>/dev/null || true)"
-  [ -n "$out" ] && { printf "%s\n" "$out"; exit 0; }
-fi
-git -C "$root" diff --color=always HEAD -- "$p" 2>/dev/null || git -C "$root" diff --color=always -- "$p" 2>/dev/null || true
+h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"
+[ -x "$h" ] && exec "$h" git-status-preview difft {split:\t:0}
 ''' },
 ]
 
@@ -76,14 +31,7 @@ ctrl-e = "actions:edit"
 [actions.edit]
 description = "Open selected file in managed or local Neovim"
 command = '''
-p='{split:\t:1}'
-root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-f="$root/$p"
-helper="${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor"
-if [ -x "$helper" ]; then
-  exec "$helper" --focus -- "$f"
-elif command -v nvim >/dev/null 2>&1; then
-  exec nvim -- "$f"
-fi
+h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"
+[ -x "$h" ] && exec "$h" git-status-edit {split:\t:0}
 '''
 mode = "execute"

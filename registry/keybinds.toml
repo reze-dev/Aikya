@@ -338,14 +338,14 @@ source = "tmux/conf/keymaps.conf"
 layer = "tmux"
 scope = "prefix"
 key = "&"
-action = "Kill current window"
+action = "Kill current window (with confirmation)"
 source = "tmux/conf/keymaps.conf"
 
 [[bindings]]
 layer = "tmux"
 scope = "prefix"
 key = "x"
-action = "Kill current pane"
+action = "Kill current pane (with confirmation)"
 source = "tmux/conf/keymaps.conf"
 
 [[bindings]]
@@ -451,6 +451,13 @@ layer = "tmux"
 scope = "prefix"
 key = "a"
 action = "App launcher popup"
+source = "tmux/conf/keymaps.conf"
+
+[[bindings]]
+layer = "tmux"
+scope = "prefix"
+key = "A"
+action = "AIKYA workstation hub menu (dashboard, projects, issues, lifecycle, tasks, milestones, editor, git, doctor)"
 source = "tmux/conf/keymaps.conf"
 
 [[bindings]]

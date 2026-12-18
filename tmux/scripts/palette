@@ -36,7 +36,7 @@ fi
 
 run_fzf_newline() {
   : >"$fzf_out"
-  fzf "${fzf_common[@]}" "$@" >"$fzf_out" || true
+  SHELL=/bin/sh fzf "${fzf_common[@]}" "$@" >"$fzf_out" || true
 }
 
 read_nul_items() {
@@ -61,7 +61,7 @@ mode_file() {
   : >"$fzf_out"
   fd --absolute-path --type f --hidden --exclude .git --exclude node_modules \
      --exclude target --exclude .cache --print0 . "$cwd" 2>/dev/null \
-    | fzf --read0 --print0 --multi "${fzf_common[@]}" \
+    | SHELL=/bin/sh fzf --read0 --print0 --multi "${fzf_common[@]}" \
           --prompt='file ❯ ' "${preview[@]}" >"$fzf_out" || true
   read_nul_items
   open_files "${selected[@]}"
@@ -89,15 +89,16 @@ staged	Show staged diff
 log	Show recent history
 branch	Show local branches
 EOF
-  local action pager=cat
+  local action
   action="$(cut -f1 "$fzf_out")"
-  have less && pager='less -R'
+  local -a pager_cmd=(cat)
+  have less && pager_cmd=(less -R)
   case "$action" in
-    status) git -C "$cwd" --no-pager status -sb | $pager ;;
-    diff)   git -C "$cwd" --no-pager diff --stat | $pager ;;
-    staged) git -C "$cwd" --no-pager diff --cached --stat | $pager ;;
-    log)    git -C "$cwd" --no-pager log --oneline --graph --decorate -30 | $pager ;;
-    branch) git -C "$cwd" --no-pager branch -vv | $pager ;;
+    status) git -C "$cwd" --no-pager status -sb | "${pager_cmd[@]}" ;;
+    diff)   git -C "$cwd" --no-pager diff --stat | "${pager_cmd[@]}" ;;
+    staged) git -C "$cwd" --no-pager diff --cached --stat | "${pager_cmd[@]}" ;;
+    log)    git -C "$cwd" --no-pager log --oneline --graph --decorate -30 | "${pager_cmd[@]}" ;;
+    branch) git -C "$cwd" --no-pager branch -vv | "${pager_cmd[@]}" ;;
     *) return 0 ;;
   esac
 }
@@ -108,11 +109,12 @@ mode_process() {
     --preview='ps -p {1} -o pid=,user=,comm=,%cpu=,%mem=,etime=,args=' \
     --preview-window='down,40%' \
     <<<"$(ps -eo pid=,user=,comm=,%cpu=,%mem= --sort=-%cpu 2>/dev/null | head -n 60)"
-  local pid pager=cat
+  local pid
+  local -a pager_cmd=(cat)
   pid="$(awk '{print $1}' "$fzf_out")"
   [[ "$pid" =~ ^[0-9]+$ ]] || return 0
-  have less && pager='less -R'
-  ps -p "$pid" -o pid=,user=,comm=,%cpu=,etime=,args= 2>/dev/null | $pager
+  have less && pager_cmd=(less -R)
+  ps -p "$pid" -o pid=,user=,comm=,%cpu=,etime=,args= 2>/dev/null | "${pager_cmd[@]}"
 }
 
 # Extract concrete Host aliases. Inline comments are stripped, Host= is
@@ -178,7 +180,7 @@ mode_config() {
   done
   ((${#files[@]})) || { note "no known config files"; return 0; }
   : >"$fzf_out"
-  printf '%s\0' "${files[@]}" | fzf --read0 --print0 "${fzf_common[@]}" \
+  printf '%s\0' "${files[@]}" | SHELL=/bin/sh fzf --read0 --print0 "${fzf_common[@]}" \
     --prompt='config ❯ ' --preview 'bat --color=always --style=plain --line-range=:120 -- {}' \
     --preview-window 'right,55%,border-rounded' >"$fzf_out" || true
   read_nul_items
@@ -208,7 +210,7 @@ mode_notes() {
   done < <(fd --absolute-path --type f --extension md --print0 . "$notes" 2>/dev/null || true)
   ((${#list[@]})) || { note "no markdown notes in $notes"; return 0; }
   : >"$fzf_out"
-  printf '%s\0' "${list[@]}" | fzf --read0 --print0 "${fzf_common[@]}" \
+  printf '%s\0' "${list[@]}" | SHELL=/bin/sh fzf --read0 --print0 "${fzf_common[@]}" \
     --prompt='note ❯ ' --preview 'bat --color=always --style=plain --line-range=:120 -- {}' \
     --preview-window 'right,55%,border-rounded' >"$fzf_out" || true
   read_nul_items

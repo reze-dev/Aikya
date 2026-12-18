@@ -1,5 +1,4 @@
 # runtime/generated state — never commit
-themes/active.theme
 *.bak-*
 nvim.log
 plugins/

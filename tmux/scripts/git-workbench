@@ -235,6 +235,26 @@ open_in_editor() {
   done
   ((${#abs[@]})) || return 0
 
+  if have aikya; then
+    local -a a_args=(editor open --focus)
+    [[ -n "$pane" ]] && a_args+=(--pane "$pane")
+    a_args+=(-- "${abs[@]}")
+    local rc=0 err_f=""
+    err_f="$(mktemp 2>/dev/null || true)"
+    if aikya "${a_args[@]}" >/dev/null 2>"${err_f:-/dev/null}"; then
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
+      return 0
+    else
+      rc=$?
+      if (( rc != 3 )); then
+        [[ -n "$err_f" && -s "$err_f" ]] && cat "$err_f" >&2
+        [[ -n "$err_f" ]] && rm -f -- "$err_f"
+        return "$rc"
+      fi
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
+    fi
+  fi
+
   local helper="$CONF/scripts/editor"
   if [[ -x "$helper" ]]; then
     local -a args=(--focus)
@@ -336,10 +356,17 @@ cli_stashes() {
 action_status() {
   [[ -n "$repo_root" ]] || { note "not a git repository: $cwd"; return 0; }
   if have tv; then
-    local out sel=()
+    local out sel=() rp
     out="$(run_tv_channel git-status)"
     while IFS= read -r line; do
-      [[ -n "$line" ]] && sel+=("$line")
+      [[ -n "$line" ]] || continue
+      if [[ "$line" =~ ^[0-9]+$ ]] && [[ ! -e "$repo_root/$line" && ! -e "$line" && -x "$CONF/scripts/aikya-tv" ]]; then
+        while IFS= read -r -d '' rp; do
+          [[ -n "$rp" ]] && sel+=("$rp")
+        done < <(cd -- "$repo_root" && "$CONF/scripts/aikya-tv" git-status-resolve "$line" 2>/dev/null || true)
+      else
+        sel+=("$line")
+      fi
     done <<<"$out"
     if ((${#sel[@]})); then
       open_in_editor "${sel[@]}" || return $?
@@ -636,7 +663,7 @@ action_switch_branch() {
     branch="$(run_tv_channel git-branch | head -n1)"
   elif have fzf; then
     branch="$(git -C "$repo_root" for-each-ref --format='%(refname:short)' refs/heads \
-      | fzf --reverse --height=100% --prompt='switch branch ❯ ' || true)"
+      | SHELL=/bin/sh fzf --reverse --height=100% --prompt='switch branch ❯ ' || true)"
   fi
   [[ -n "$branch" ]] || return 0
   if ! git -C "$repo_root" switch -- "$branch"; then
@@ -668,7 +695,7 @@ action_branch_delete() {
   candidates="$(git -C "$repo_root" for-each-ref --format='%(refname:short)' refs/heads | grep -vxF "$current" || true)"
   [[ -n "$candidates" ]] || { note "no other local branches to delete"; return 0; }
   if have fzf; then
-    branch="$(printf '%s\n' "$candidates" | fzf --reverse --height=100% --prompt='delete branch ❯ ' || true)"
+    branch="$(printf '%s\n' "$candidates" | SHELL=/bin/sh fzf --reverse --height=100% --prompt='delete branch ❯ ' || true)"
   else
     printf 'Local branches (excluding %s):\n%s\n' "$current" "$candidates" >&2
     printf 'Branch to delete: ' >&2
@@ -688,7 +715,7 @@ action_stash_drop() {
   if have tv; then
     st="$(run_tv_channel git-stash | head -n1)"
   elif have fzf; then
-    st="$(git -C "$repo_root" stash list --format='%gd %gs' | fzf --reverse --height=100% --prompt='drop stash ❯ ' | awk '{print $1}' || true)"
+    st="$(git -C "$repo_root" stash list --format='%gd %gs' | SHELL=/bin/sh fzf --reverse --height=100% --prompt='drop stash ❯ ' | awk '{print $1}' || true)"
   fi
   [[ -n "$st" ]] || return 0
   confirm_destructive "Permanently drop stash '$st'" "DROP" || return 0
@@ -766,7 +793,7 @@ interactive_loop() {
     local header sel=""
     header="$(repo_banner)"
     if have fzf; then
-      sel="$(menu_entries | fzf --delimiter='\t' --with-nth=1,2 --reverse --height=100% \
+      sel="$(menu_entries | SHELL=/bin/sh fzf --delimiter='\t' --with-nth=1,2 --reverse --height=100% \
         --border=rounded --info=inline --cycle \
         --prompt='git ❯ ' --header="$header" | cut -f1 || true)"
     else
@@ -803,7 +830,20 @@ case "$action" in
   cli_stashes)   cli_stashes; exit 0 ;;
   cli_channel)
     out="$(run_tv_channel "$channel_arg")" || exit $?
-    if [[ -n "$out" && ( "$channel_arg" == "git-status" || "$channel_arg" == "git-diff" ) ]]; then
+    if [[ -n "$out" && "$channel_arg" == "git-status" ]]; then
+      sel=()
+      while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        if [[ "$line" =~ ^[0-9]+$ ]] && [[ ! -e "$repo_root/$line" && ! -e "$line" && -x "$CONF/scripts/aikya-tv" ]]; then
+          while IFS= read -r -d '' rp; do
+            [[ -n "$rp" ]] && sel+=("$rp")
+          done < <(cd -- "$repo_root" && "$CONF/scripts/aikya-tv" git-status-resolve "$line" 2>/dev/null || true)
+        else
+          sel+=("$line")
+        fi
+      done <<<"$out"
+      ((${#sel[@]})) && open_in_editor "${sel[@]}"
+    elif [[ -n "$out" && "$channel_arg" == "git-diff" ]]; then
       mapfile -t sel <<<"$out"
       open_in_editor "${sel[@]}"
     elif [[ -n "$out" ]]; then

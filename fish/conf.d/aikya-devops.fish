@@ -92,16 +92,34 @@ if status is-interactive
             return 0
         end
         set -l ctx none
-        set -l ns default
-        if command -q kubectl
+        if set -q AIKYA_K8S_CONTEXT; and test -n "$AIKYA_K8S_CONTEXT"
+            set ctx "$AIKYA_K8S_CONTEXT"
+        else if command -q kubectl
             set ctx (command kubectl config current-context 2>/dev/null; or echo 'none')
-            set -l cur_ns (command kubectl config view --minify --output 'jsonpath={..namespace}' 2>/dev/null)
-            test -n "$cur_ns"; and set ns "$cur_ns"
         else if command -q oc
             set ctx (command oc config current-context 2>/dev/null; or echo 'none')
         end
+        set -l ns default
+        if set -q AIKYA_K8S_NAMESPACE; and test -n "$AIKYA_K8S_NAMESPACE"
+            set ns "$AIKYA_K8S_NAMESPACE"
+        else if command -q oc; and not command -q kubectl
+            set -l oc_ns (command oc project -q 2>/dev/null)
+            test -n "$oc_ns"; and set ns "$oc_ns"
+        else if command -q kubectl
+            set -l cur_ns ''
+            if test "$ctx" != 'none'
+                set cur_ns (command kubectl config view --context "$ctx" --minify --output 'jsonpath={..namespace}' 2>/dev/null)
+            else
+                set cur_ns (command kubectl config view --minify --output 'jsonpath={..namespace}' 2>/dev/null)
+            end
+            test -n "$cur_ns"; and set ns "$cur_ns"
+        end
         printf 'Kubernetes Context: %s | Namespace: %s | Mode: --readonly\n' "$ctx" "$ns"
-        command k9s --readonly $argv
+        if test -n "$ctx" -a "$ctx" != 'none'
+            command k9s --readonly --context "$ctx" -n "$ns" $argv
+        else
+            command k9s --readonly -n "$ns" $argv
+        end
     end
 
     function podman-ro --description 'Show active Podman context and open container inspection TUI/status'
