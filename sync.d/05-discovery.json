@@ -9,6 +9,26 @@
       "mode": "0644"
     },
     {
+      "source": "television/cable/aikya-issues.toml",
+      "target": ".config/television/cable/aikya-issues.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/aikya-milestones.toml",
+      "target": ".config/television/cable/aikya-milestones.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/aikya-projects.toml",
+      "target": ".config/television/cable/aikya-projects.toml",
+      "mode": "0644"
+    },
+    {
+      "source": "television/cable/aikya-tasks.toml",
+      "target": ".config/television/cable/aikya-tasks.toml",
+      "mode": "0644"
+    },
+    {
       "source": "television/cable/code.toml",
       "target": ".config/television/cable/code.toml",
       "mode": "0644"
@@ -42,6 +62,16 @@
       "source": "television/cable/zoxide.toml",
       "target": ".config/television/cable/zoxide.toml",
       "mode": "0644"
+    },
+    {
+      "source": "tmux/scripts/aikya-hub",
+      "target": ".config/tmux/scripts/aikya-hub",
+      "mode": "0755"
+    },
+    {
+      "source": "tmux/scripts/aikya-tv",
+      "target": ".config/tmux/scripts/aikya-tv",
+      "mode": "0755"
     },
     {
       "source": "tmux/scripts/editor-pid.lua",
