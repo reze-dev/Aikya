@@ -577,19 +577,33 @@ fn handle_close(
                 ))
             })?;
         let hist_id = unique_history_id(now);
-        let entry = store.transition_lifecycle(
-            &tpl,
-            &transition_id,
-            &hist_id,
-            &actor,
-            &rationale,
-            now,
-        )?;
+        let manifest = load_manifest(&root).ok();
+        let entry = match manifest.as_ref() {
+            Some(m) => store.transition_lifecycle_pinned(
+                m,
+                &tpl,
+                &transition_id,
+                &hist_id,
+                &actor,
+                &rationale,
+                now,
+            )?,
+            None => store.transition_lifecycle(
+                &tpl,
+                &transition_id,
+                &hist_id,
+                &actor,
+                &rationale,
+                now,
+            )?,
+        };
         let unregistered = update_registry_on_close(&root, &entry.to_phase, now, unregister);
         CloseResult {
             project_id: state.project_id,
             slug: state.slug,
-            from_phase: entry.from_phase,
+            from_phase: entry
+                .from_phase
+                .unwrap_or_else(|| state.current_phase.clone()),
             to_phase: entry.to_phase,
             transition_id: Some(entry.transition_id),
             already_closed: false,
