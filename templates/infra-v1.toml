@@ -72,8 +72,8 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["inventory-baseline"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Proceed to architecture after baseline inventory."
+min_passed_workflows = []
+description = "Proceed to Architecture after baseline inventory."
 
 [[transitions]]
 id = "architecture-to-provisioning"
@@ -85,8 +85,21 @@ requires_approval = true
 approval_role = "architect"
 required_deliverables = ["infra-architecture"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Approve declarative topology for provisioning."
+min_passed_workflows = []
+description = "Approve declarative topology for Provisioning."
+
+[[transitions]]
+id = "architecture-back-to-discovery"
+name = "Revisit Discovery"
+from = "architecture"
+to = "discovery"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Discovery when topology exposes inventory gaps."
 
 [[transitions]]
 id = "provisioning-to-hardening"
@@ -98,8 +111,21 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["dry-run-plan"]
 required_work_items_closed = false
-min_passed_workflows = 1
-description = "Move provisioned manifests into security hardening."
+min_passed_workflows = ["check"]
+description = "Move provisioned manifests into security Hardening."
+
+[[transitions]]
+id = "provisioning-back-to-architecture"
+name = "Revise Architecture"
+from = "provisioning"
+to = "architecture"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Architecture when provisioning requires topology edits."
 
 [[transitions]]
 id = "hardening-to-validation"
@@ -111,8 +137,21 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["hardening-checklist"]
 required_work_items_closed = true
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Validate hardened infrastructure configuration."
+
+[[transitions]]
+id = "hardening-back-to-provisioning"
+name = "Adjust Provisioning"
+from = "hardening"
+to = "provisioning"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Provisioning when hardening requires module changes."
 
 [[transitions]]
 id = "validation-to-operation"
@@ -124,8 +163,8 @@ requires_approval = true
 approval_role = "operator"
 required_deliverables = ["validation-report"]
 required_work_items_closed = true
-min_passed_workflows = 1
-description = "Promote validated infrastructure into active operation."
+min_passed_workflows = ["check"]
+description = "Promote validated infrastructure into active Operation."
 
 [[transitions]]
 id = "validation-back-to-provisioning"
@@ -137,8 +176,21 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to provisioning when validation fails."
+min_passed_workflows = []
+description = "Return to Provisioning when validation fails."
+
+[[transitions]]
+id = "validation-back-to-hardening"
+name = "Tighten Hardening"
+from = "validation"
+to = "hardening"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Hardening when validation reports policy gaps."
 
 [[transitions]]
 id = "operation-to-decommission"
@@ -150,8 +202,8 @@ requires_approval = true
 approval_role = "operator"
 required_deliverables = ["rollout-record"]
 required_work_items_closed = true
-min_passed_workflows = 0
-description = "Retire infrastructure resources into decommission."
+min_passed_workflows = []
+description = "Retire infrastructure resources into Decommission."
 
 [[transitions]]
 id = "operation-back-to-provisioning"
@@ -163,8 +215,8 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to provisioning for planned infrastructure changes."
+min_passed_workflows = []
+description = "Return to Provisioning for planned infrastructure changes."
 
 [[transitions]]
 id = "decommission-reopen-operation"
@@ -176,5 +228,5 @@ requires_approval = true
 approval_role = "operator"
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Reopen decommissioned infrastructure into operation."
+min_passed_workflows = []
+description = "Reopen decommissioned infrastructure into Operation."

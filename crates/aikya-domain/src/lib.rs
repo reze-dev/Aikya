@@ -12,7 +12,8 @@ pub mod workflow;
 pub use audit::{Approval, ApprovalDecision, ApprovalTargetType, AuditEvent};
 pub use error::{DomainError, DomainResult};
 pub use lifecycle::{
-    GateContext, GateEvaluation, LifecycleEngine, LifecycleHistoryEntry, LifecycleState,
+    GateContext, GateEvaluation, LifecycleEngine, LifecycleHistoryEntry, LifecycleMigrationPlan,
+    LifecycleState, LifecycleTransitionPlan,
 };
 pub use manifest::{
     ExportConfig, LifecycleConfig, Manifest, ProjectMeta, ToolchainsConfig, WorkspaceConfig,
@@ -23,11 +24,13 @@ pub use milestone::{
     MilestoneStatus,
 };
 pub use template::{
-    all_builtin_templates, builtin_template, builtin_template_source, LifecycleTemplate,
-    PhaseDefinition, TransitionKind, TransitionRule, BUILTIN_TEMPLATE_IDS, TEMPLATE_SCHEMA_VERSION,
+    all_builtin_templates, builtin_template, builtin_template_source, is_valid_identifier,
+    LifecycleTemplate, PhaseDefinition, TransitionKind, TransitionRule, BUILTIN_TEMPLATE_IDS,
+    TEMPLATE_SCHEMA_VERSION,
 };
 pub use work_item::{
-    topological_order, validate_dependency_dag, DependencyGraph, DependencyKind, Priority,
-    WorkItem, WorkItemDependency, WorkItemKind, WorkItemStatus,
+    blocked_work_items, ready_work_items, topological_order, validate_dependency_dag,
+    validate_parent_dag, DependencyGraph, DependencyKind, Priority, WorkItem, WorkItemDependency,
+    WorkItemKind, WorkItemStatus,
 };
 pub use workflow::{ExecutionStatus, ToolchainKind, WorkflowExecution, WorkflowKind};

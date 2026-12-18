@@ -105,7 +105,7 @@ impl WorkItemStatus {
                 Self::Open | Self::InProgress | Self::Cancelled
             ) | (
                 Self::InReview,
-                Self::InProgress | Self::Done | Self::Cancelled
+                Self::InProgress | Self::Blocked | Self::Done | Self::Cancelled
             ) | (Self::Done | Self::Cancelled, Self::Open | Self::InProgress)
         )
     }
@@ -118,11 +118,12 @@ impl fmt::Display for WorkItemStatus {
 }
 
 /// Priority levels for work items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Priority {
     P0,
     P1,
+    #[default]
     P2,
     P3,
 }
@@ -200,9 +201,27 @@ impl WorkItem {
     }
 
     pub fn transition_status(&mut self, next: WorkItemStatus, timestamp: i64) -> DomainResult<()> {
+        self.transition_status_with_rationale(next, None, timestamp)
+    }
+
+    /// Transition work item status while requiring a rationale when reopening closed items.
+    pub fn transition_status_with_rationale(
+        &mut self,
+        next: WorkItemStatus,
+        rationale: Option<&str>,
+        timestamp: i64,
+    ) -> DomainResult<()> {
         if !self.status.can_transition_to(next) {
             return Err(DomainError::InvalidStateTransition {
                 entity: format!("work_item:{}", self.key),
+                from: self.status.to_string(),
+                to: next.to_string(),
+            });
+        }
+        let is_reopen = self.status.is_closed() && !next.is_closed();
+        if is_reopen && rationale.is_none_or(|r| r.trim().is_empty()) {
+            return Err(DomainError::InvalidStateTransition {
+                entity: format!("work_item:{} (reopen requires non-empty rationale)", self.key),
                 from: self.status.to_string(),
                 to: next.to_string(),
             });
@@ -451,4 +470,84 @@ pub fn topological_order(
     }
 
     Ok(ordered)
+}
+
+/// Validate that `parent_id` links across work items form an acyclic hierarchy.
+pub fn validate_parent_dag(
+    existing: &[WorkItem],
+    candidate: Option<&WorkItem>,
+) -> DomainResult<()> {
+    let mut parents: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for item in existing {
+        parents.insert(item.id.as_str(), item.parent_id.as_deref());
+    }
+    if let Some(cand) = candidate {
+        parents.insert(cand.id.as_str(), cand.parent_id.as_deref());
+    }
+
+    for &start in parents.keys() {
+        let mut seen = BTreeSet::new();
+        let mut cur = start;
+        seen.insert(cur);
+        while let Some(Some(parent)) = parents.get(cur) {
+            if !seen.insert(*parent) {
+                return Err(DomainError::DependencyCycle(format!(
+                    "parent cycle involving `{cur}` -> `{parent}`"
+                )));
+            }
+            cur = parent;
+        }
+    }
+    Ok(())
+}
+
+/// Return `open` items whose `blocks` predecessors are all `done` or `cancelled`.
+pub fn ready_work_items<'a>(
+    items: &'a [WorkItem],
+    deps: &[WorkItemDependency],
+) -> Vec<&'a WorkItem> {
+    let status_by_id: BTreeMap<&str, WorkItemStatus> =
+        items.iter().map(|i| (i.id.as_str(), i.status)).collect();
+
+    items
+        .iter()
+        .filter(|item| item.status == WorkItemStatus::Open)
+        .filter(|item| {
+            deps.iter()
+                .filter(|d| d.blocked_id == item.id && d.kind == DependencyKind::Blocks)
+                .all(|d| {
+                    status_by_id
+                        .get(d.blocker_id.as_str())
+                        .is_some_and(WorkItemStatus::is_closed)
+                })
+        })
+        .collect()
+}
+
+/// Return items explicitly marked `blocked` or `open` with unclosed `blocks` predecessors.
+pub fn blocked_work_items<'a>(
+    items: &'a [WorkItem],
+    deps: &[WorkItemDependency],
+) -> Vec<&'a WorkItem> {
+    let status_by_id: BTreeMap<&str, WorkItemStatus> =
+        items.iter().map(|i| (i.id.as_str(), i.status)).collect();
+
+    items
+        .iter()
+        .filter(|item| {
+            if item.status == WorkItemStatus::Blocked {
+                return true;
+            }
+            if item.status != WorkItemStatus::Open {
+                return false;
+            }
+            deps.iter()
+                .filter(|d| d.blocked_id == item.id && d.kind == DependencyKind::Blocks)
+                .any(|d| {
+                    status_by_id
+                        .get(d.blocker_id.as_str())
+                        .is_some_and(|s| !s.is_closed())
+                })
+        })
+        .collect()
 }
