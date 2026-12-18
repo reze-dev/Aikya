@@ -364,22 +364,40 @@ class TestTelevisionGitChannels(unittest.TestCase):
         before_main = _repo_snapshot(self.main_wt, self.env)
         before_wt = _repo_snapshot(self.linked_wt, self.env)
 
-        # 1. git-status source & delta/difft previews (including special filenames)
+        # 1. git-status source & delta/difft previews + opaque ID resolution (D-03)
         st_cfg = tomllib.loads((TV_CABLE / "git-status.toml").read_text(encoding="utf-8"))
         st_res = _run_tv_shell(st_cfg["source"]["command"], self.main_wt, self.env)
         self.assertEqual(st_res.returncode, 0, st_res.stderr)
-        lines = st_res.stdout.splitlines()
-        paths = [ln.split("\t", 1)[1] for ln in lines if "\t" in ln]
-        self.assertIn("tracked.txt", paths)
-        self.assertIn("staged.txt", paths)
-        self.assertIn("file with spaces.txt", paths)
-        self.assertIn("-leading-dash.txt", paths)
-        self.assertIn("café.txt", paths)
+        lines = [ln for ln in st_res.stdout.splitlines() if ln.strip()]
+        parsed_rows: dict[str, tuple[str, str]] = {}
+        for ln in lines:
+            parts = ln.split("\t", 2)
+            self.assertEqual(len(parts), 3, f"expected 3-column D-03 output, got: {ln!r}")
+            row_id, row_xy, row_display_path = parts
+            self.assertRegex(row_id, r"^\d+$")
+            parsed_rows[row_display_path] = (row_id, row_xy)
+
+        expected_files = ("tracked.txt", "staged.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt")
+        for target_file in expected_files:
+            self.assertIn(target_file, parsed_rows, f"{target_file} missing from {list(parsed_rows)}")
+
+        # Resolve opaque IDs back to exact NUL-terminated repository paths via aikya-tv
+        aikya_tv = REPO_ROOT / "tmux" / "scripts" / "aikya-tv"
+        for target_file in ("tracked.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt"):
+            row_id, _ = parsed_rows[target_file]
+            res_p = subprocess.run(
+                [str(aikya_tv), "git-status-resolve", row_id],
+                cwd=self.main_wt,
+                env=self.env,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(res_p.stdout, f"{self.main_wt / target_file}\0".encode("utf-8"))
 
         for preview_entry in st_cfg["preview"]["command"]:
             for target_file in ("tracked.txt", "file with spaces.txt", "-leading-dash.txt", "café.txt"):
-                st_code = "??" if target_file != "tracked.txt" else " M"
-                cmd = preview_entry["run"].replace("{split:\\t:1}", target_file).replace("{split:\\t:0}", st_code)
+                row_id, _ = parsed_rows[target_file]
+                cmd = preview_entry["run"].replace("{split:\\t:0}", row_id)
                 pr = _run_tv_shell(cmd, self.main_wt, self.env)
                 self.assertEqual(pr.returncode, 0, f"{preview_entry['name']} failed on {target_file}: {pr.stderr}")
                 self.assertTrue(pr.stdout.strip(), f"empty preview for {target_file}")

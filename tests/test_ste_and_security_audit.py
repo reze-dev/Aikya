@@ -55,7 +55,12 @@ class TestSteAndSecurityAudit(unittest.TestCase):
         self.assertEqual(sec["rust_shell_c_hits"], [], f"sh -c found in Rust src: {sec['rust_shell_c_hits']}")
         self.assertEqual(sec["rust_destructive_git_hits"], [], f"destructive Git found: {sec['rust_destructive_git_hits']}")
         self.assertEqual(sec["rust_auto_exec_hits"], [], f"untrusted file auto-exec found: {sec['rust_auto_exec_hits']}")
+        self.assertEqual(sec["project_exec_hits"], [], f"project detection executes commands: {sec['project_exec_hits']}")
         self.assertEqual(sec["domain_io_hits"], [], f"I/O inside aikya-domain: {sec['domain_io_hits']}")
+        self.assertEqual(sec["cable_shell_interp_hits"], [], f"unsafe cable sh -c: {sec['cable_shell_interp_hits']}")
+        self.assertEqual(sec["script_eval_hits"], [], f"eval in tmux scripts: {sec['script_eval_hits']}")
+        self.assertEqual(sec["hardcoded_home_hits"], [], f"hardcoded user home path: {sec['hardcoded_home_hits']}")
+        self.assertTrue(sec["ai_launch_unchanged_from_9aaf43e"], "tmux/scripts/ai-launch diverged from 9aaf43e")
         self.assertEqual(sec["forbidden_deps_found"], [], f"forbidden crates found: {sec['forbidden_deps_found']}")
         self.assertEqual(sec["tracked_junk_files"], [], f"tracked cache/db files found: {sec['tracked_junk_files']}")
 

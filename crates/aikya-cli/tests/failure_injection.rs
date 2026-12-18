@@ -153,11 +153,11 @@ fn failure_blocked_lifecycle_transitions_and_cyclic_dependency_rejection() {
     env.aikya()
         .args(["--project"])
         .arg(&repo)
-        .args(["lifecycle", "advance", "initiation-to-requirements"])
+        .args(["lifecycle", "advance", "approve-initiation"])
         .assert()
         .code(6);
 
-    // Deliverable accepted alone -> still blocked on missing approval (exit 6).
+    // Deliverable submitted + accepted alone -> still blocked on missing approval (exit 6).
     env.aikya()
         .args(["--project"])
         .arg(&repo)
@@ -176,6 +176,12 @@ fn failure_blocked_lifecycle_transitions_and_cyclic_dependency_rejection() {
     env.aikya()
         .args(["--project"])
         .arg(&repo)
+        .args(["deliverable", "submit", "project-charter", "--evidence", "README.md"])
+        .assert()
+        .success();
+    env.aikya()
+        .args(["--project"])
+        .arg(&repo)
         .args(["deliverable", "accept", "project-charter", "--evidence", "README.md"])
         .assert()
         .success();
@@ -183,17 +189,17 @@ fn failure_blocked_lifecycle_transitions_and_cyclic_dependency_rejection() {
     env.aikya()
         .args(["--project"])
         .arg(&repo)
-        .args(["lifecycle", "advance", "initiation-to-requirements"])
+        .args(["lifecycle", "advance", "approve-initiation"])
         .assert()
         .code(6);
 
-    // Wrong transition from current phase -> exit 3 (UnknownTransition for current_phase).
+    // Wrong transition from current phase -> exit 6 (InvalidStateTransition -> PolicyRefusal).
     env.aikya()
         .args(["--project"])
         .arg(&repo)
-        .args(["lifecycle", "advance", "development-to-verification"])
+        .args(["lifecycle", "advance", "submit-for-verification"])
         .assert()
-        .code(3);
+        .code(6);
 
     // Unknown transition -> exit 3 (NotFound).
     env.aikya()

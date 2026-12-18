@@ -183,6 +183,19 @@ fn e2e_init_requirements_milestone_issue_lifecycle_export_import_and_backup() {
         .arg(&repo)
         .args([
             "deliverable",
+            "submit",
+            "project-charter",
+            "--evidence",
+            "README.md",
+        ])
+        .assert()
+        .success();
+
+    env.aikya()
+        .args(["--project"])
+        .arg(&repo)
+        .args([
+            "deliverable",
             "accept",
             "project-charter",
             "--evidence",
@@ -200,7 +213,7 @@ fn e2e_init_requirements_milestone_issue_lifecycle_export_import_and_backup() {
             "--target-type",
             "lifecycle_transition",
             "--target-id",
-            "initiation-to-requirements",
+            "approve-initiation",
             "--decision",
             "approved",
             "--actor",
@@ -218,7 +231,7 @@ fn e2e_init_requirements_milestone_issue_lifecycle_export_import_and_backup() {
         .args([
             "lifecycle",
             "advance",
-            "initiation-to-requirements",
+            "approve-initiation",
             "--actor",
             "maintainer",
             "--rationale",
@@ -272,7 +285,12 @@ fn e2e_init_requirements_milestone_issue_lifecycle_export_import_and_backup() {
         .output()
         .unwrap();
     assert!(imp_out.status.success());
-    assert!(parse_json(&imp_out.stdout)["result"].as_u64().unwrap() >= 5);
+    assert!(
+        parse_json(&imp_out.stdout)["result"]["imported_records"]
+            .as_u64()
+            .unwrap()
+            >= 5
+    );
 
     let search_clone = env
         .aikya()
@@ -511,15 +529,34 @@ fn e2e_special_filenames_and_editor_dry_run_route() {
         fs::write(repo.join(name), "hello\n").unwrap();
     }
 
+    // Single-file --line/--column dry-run succeeds cleanly.
+    let single_out = env
+        .aikya()
+        .args(["--json", "editor", "open", "--dry-run", "--line", "12", "--column", "4", "--"])
+        .arg(repo.join(names[0]))
+        .output()
+        .unwrap();
+    assert!(single_out.status.success());
+    assert_eq!(parse_json(&single_out.stdout)["result"]["files_opened"], 1);
+
+    // Multi-file open without --line/--column handles spaces, unicode, leading dashes, and quotes.
     let mut cmd = env.aikya();
-    cmd.args(["--json", "editor", "open", "--dry-run", "--line", "12", "--column", "4", "--"]);
+    cmd.args(["--json", "editor", "open", "--dry-run", "--"]);
     for name in names {
         cmd.arg(repo.join(name));
     }
     let out = cmd.output().unwrap();
     assert!(out.status.success());
     let json = parse_json(&out.stdout);
-    assert_eq!(json["result"]["files"], 4);
+    assert_eq!(json["result"]["files_opened"], 4);
+
+    // Multi-file with --line is explicitly refused with exit 2 (InvalidInput).
+    env.aikya()
+        .args(["editor", "open", "--dry-run", "--line", "12", "--"])
+        .arg(repo.join(names[0]))
+        .arg(repo.join(names[1]))
+        .assert()
+        .code(2);
 
     let ed_status = env.aikya().args(["--json", "editor", "status"]).output().unwrap();
     assert!(ed_status.status.success());

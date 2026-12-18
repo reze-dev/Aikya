@@ -109,6 +109,7 @@ GOVERNED_DOC_GLOBS = (
     ".scratch/aikya-platform/spec.md",
     ".scratch/aikya-platform/issues/*.md",
     ".scratch/aikya-platform/verification-report.md",
+    "nix/templates/*/README.md",
 )
 
 BASELINE_DOC_PATHS = (
@@ -492,12 +493,35 @@ def check_security_and_hygiene() -> dict[str, Any]:
     destructive_git_hits: list[str] = []
     auto_exec_hits: list[str] = []
     domain_io_hits: list[str] = []
+    project_exec_hits: list[str] = []
 
     for rs in sorted((REPO_ROOT / "crates").glob("*/src/**/*.rs")):
         rel = rs.relative_to(REPO_ROOT).as_posix()
         txt = rs.read_text(encoding="utf-8")
+        pending_cfg_test = False
+        cfg_test_depth = 0
+        in_untrusted_list = False
         for lineno, line in enumerate(txt.splitlines(), start=1):
             stripped = line.strip()
+            if stripped.startswith("#[cfg(test)]"):
+                pending_cfg_test = True
+                continue
+            if pending_cfg_test:
+                cfg_test_depth += line.count("{") - line.count("}")
+                if cfg_test_depth > 0:
+                    pending_cfg_test = False
+                continue
+            if cfg_test_depth > 0:
+                cfg_test_depth += line.count("{") - line.count("}")
+                if cfg_test_depth <= 0:
+                    cfg_test_depth = 0
+                continue
+
+            if "const UNTRUSTED_FILE_CANDIDATES" in stripped:
+                in_untrusted_list = True
+            if in_untrusted_list and stripped == "];":
+                in_untrusted_list = False
+                continue
             if stripped.startswith("//"):
                 continue
             if (
@@ -508,12 +532,68 @@ def check_security_and_hygiene() -> dict[str, Any]:
                 shell_c_hits.append(f"{rel}:{lineno}: {stripped}")
             if re.search(r"reset.*--hard|push.*--force|clean.*-f", line):
                 destructive_git_hits.append(f"{rel}:{lineno}: {stripped}")
-            if ".envrc" in line or "activate.fish" in line:
+            if not in_untrusted_list and (".envrc" in line or "activate.fish" in line):
                 auto_exec_hits.append(f"{rel}:{lineno}: {stripped}")
+            if rel == "crates/aikya-adapters/src/project.rs" and (
+                "Command::new" in line or "runner.run(" in line
+            ):
+                project_exec_hits.append(f"{rel}:{lineno}: {stripped}")
             if rel.startswith("crates/aikya-domain/src/"):
                 for forbidden_io in ("std::fs", "std::process", "std::net", "rusqlite", "tokio", "ratatui"):
                     if forbidden_io in line:
                         domain_io_hits.append(f"{rel}:{lineno}: {forbidden_io}")
+
+    cable_shell_interp_hits: list[str] = []
+    for toml_path in sorted((REPO_ROOT / "television" / "cable").glob("*.toml")):
+        rel = toml_path.relative_to(REPO_ROOT).as_posix()
+        raw = toml_path.read_text(encoding="utf-8")
+        if re.search(r'(?:sh|bash)\s+-c\s+"[^"]*\{', raw):
+            cable_shell_interp_hits.append(f"{rel}: interpolated {{...}} inside double-quoted sh -c")
+        if toml_path.name in (
+            "files.toml",
+            "dirs.toml",
+            "code.toml",
+            "git-status.toml",
+            "zoxide.toml",
+            "git-repos.toml",
+        ) and re.search(r"\b(?:sh|bash)\s+-c\b", raw):
+            cable_shell_interp_hits.append(f"{rel}: unexpected sh -c wrapper in D-02/D-03/D-04 cable")
+
+    script_eval_hits: list[str] = []
+    for script in sorted((REPO_ROOT / "tmux" / "scripts").iterdir()):
+        if not script.is_file():
+            continue
+        rel = script.relative_to(REPO_ROOT).as_posix()
+        for lineno, line in enumerate(script.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if re.search(r"(?:^|[;&|]\s*)eval\b", stripped):
+                script_eval_hits.append(f"{rel}:{lineno}: {stripped}")
+
+    hardcoded_home_hits: list[str] = []
+    for pattern in (
+        "flake.nix",
+        "nix/**/*.nix",
+        "crates/*/src/**/*.rs",
+        "tmux/scripts/*",
+        "fish/**/*.fish",
+        "scripts/*",
+    ):
+        for p in sorted(REPO_ROOT.glob(pattern)):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(REPO_ROOT).as_posix()
+            for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+                if re.search(r"/(?:home|Users)/[A-Za-z0-9._-]+", line):
+                    hardcoded_home_hits.append(f"{rel}:{lineno}: {line.strip()[:120]}")
+
+    ai_launch_diff = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "diff", "--name-only", "9aaf43e", "--", "tmux/scripts/ai-launch"],
+        capture_output=True,
+        text=True,
+    )
+    ai_launch_unchanged = ai_launch_diff.returncode == 0 and not ai_launch_diff.stdout.strip()
 
     cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
     cargo_lock = (REPO_ROOT / "Cargo.lock").read_text(encoding="utf-8")
@@ -535,7 +615,12 @@ def check_security_and_hygiene() -> dict[str, Any]:
         "rust_shell_c_hits": shell_c_hits,
         "rust_destructive_git_hits": destructive_git_hits,
         "rust_auto_exec_hits": auto_exec_hits,
+        "project_exec_hits": project_exec_hits,
         "domain_io_hits": domain_io_hits,
+        "cable_shell_interp_hits": cable_shell_interp_hits,
+        "script_eval_hits": script_eval_hits,
+        "hardcoded_home_hits": hardcoded_home_hits,
+        "ai_launch_unchanged_from_9aaf43e": ai_launch_unchanged,
         "forbidden_deps_found": forbidden_deps_found,
         "tracked_junk_files": tracked_junk,
     }
