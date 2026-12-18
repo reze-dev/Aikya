@@ -105,6 +105,41 @@ pub struct Approval {
 }
 
 impl Approval {
+    /// Validate approval record fields and decision invariants.
+    pub fn validate(&self) -> DomainResult<()> {
+        if self.id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "approval id must not be empty".to_string(),
+            ));
+        }
+        if self.target_id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "approval target_id must not be empty".to_string(),
+            ));
+        }
+        if self.actor.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "approval actor must not be empty".to_string(),
+            ));
+        }
+        if self.decision != ApprovalDecision::Pending && self.decided_at.is_none() {
+            return Err(DomainError::Validation(
+                "decided approval must record decided_at timestamp".to_string(),
+            ));
+        }
+        if matches!(
+            self.decision,
+            ApprovalDecision::Rejected | ApprovalDecision::Revoked
+        ) && self.rationale.trim().is_empty()
+        {
+            return Err(DomainError::GateBlocked {
+                transition: format!("approval:{}", self.id),
+                reasons: vec!["rejection or revocation requires a non-empty rationale".to_string()],
+            });
+        }
+        Ok(())
+    }
+
     pub fn decide(
         &mut self,
         decision: ApprovalDecision,
@@ -123,6 +158,16 @@ impl Approval {
             return Err(DomainError::Validation(
                 "approval actor must not be empty".to_string(),
             ));
+        }
+        if matches!(
+            decision,
+            ApprovalDecision::Rejected | ApprovalDecision::Revoked
+        ) && rationale.trim().is_empty()
+        {
+            return Err(DomainError::GateBlocked {
+                transition: format!("approval:{}", self.id),
+                reasons: vec!["rejection or revocation requires a non-empty rationale".to_string()],
+            });
         }
         self.decision = decision;
         self.actor = actor;

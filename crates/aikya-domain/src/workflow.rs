@@ -190,9 +190,19 @@ impl WorkflowExecution {
                 "workflow execution argv must not contain NUL bytes".to_string(),
             ));
         }
+        if self.cwd.trim().is_empty() || self.cwd.contains('\0') {
+            return Err(DomainError::Validation(
+                "workflow execution cwd must be non-empty and free of NUL bytes".to_string(),
+            ));
+        }
         if self.status.is_terminal() && self.finished_at.is_none() {
             return Err(DomainError::Validation(
                 "terminal workflow execution must record finished_at timestamp".to_string(),
+            ));
+        }
+        if self.status == ExecutionStatus::Running && self.finished_at.is_some() {
+            return Err(DomainError::Validation(
+                "running workflow execution must not record finished_at timestamp".to_string(),
             ));
         }
         Ok(())

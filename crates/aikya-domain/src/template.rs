@@ -18,13 +18,15 @@ const INFRA_V1_TOML: &str = include_str!("../../../templates/infra-v1.toml");
 const RESEARCH_V1_TOML: &str = include_str!("../../../templates/research-v1.toml");
 const MINIMAL_V1_TOML: &str = include_str!("../../../templates/minimal-v1.toml");
 
-/// Direction/classification of a lifecycle transition.
+/// Classification of a lifecycle transition or history event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransitionKind {
     Forward,
     Backward,
     Reopen,
+    Migration,
+    Init,
 }
 
 impl TransitionKind {
@@ -33,7 +35,26 @@ impl TransitionKind {
             Self::Forward => "forward",
             Self::Backward => "backward",
             Self::Reopen => "reopen",
+            Self::Migration => "migration",
+            Self::Init => "init",
         }
+    }
+
+    pub fn parse(value: &str) -> DomainResult<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "forward" => Ok(Self::Forward),
+            "backward" => Ok(Self::Backward),
+            "reopen" => Ok(Self::Reopen),
+            "migration" => Ok(Self::Migration),
+            "init" => Ok(Self::Init),
+            other => Err(DomainError::Validation(format!(
+                "unknown lifecycle transition kind `{other}`"
+            ))),
+        }
+    }
+
+    pub fn is_template_edge(&self) -> bool {
+        matches!(self, Self::Forward | Self::Backward | Self::Reopen)
     }
 }
 
@@ -41,6 +62,21 @@ impl fmt::Display for TransitionKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// Validate a canonical identifier matching `^[a-z0-9][a-z0-9_-]{0,63}$`.
+pub fn is_valid_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
 }
 
 /// Phase definition within a versioned lifecycle template.
@@ -75,7 +111,7 @@ pub struct TransitionRule {
     #[serde(default)]
     pub required_work_items_closed: bool,
     #[serde(default)]
-    pub min_passed_workflows: u32,
+    pub min_passed_workflows: Vec<crate::workflow::WorkflowKind>,
     #[serde(default)]
     pub description: String,
 }
@@ -115,7 +151,7 @@ impl LifecycleTemplate {
             .collect()
     }
 
-    /// Validate schema version, phase uniqueness, forward DAG acyclicity, reachability, and reopen rules.
+    /// Validate schema version, identifiers, phases, reachability, acyclicity, and outgoing forward edges.
     pub fn validate(&self) -> DomainResult<()> {
         if self.schema_version != TEMPLATE_SCHEMA_VERSION {
             return Err(DomainError::UnsupportedSchemaVersion {
@@ -123,10 +159,16 @@ impl LifecycleTemplate {
                 found: self.schema_version,
             });
         }
-        if self.id.trim().is_empty() || self.name.trim().is_empty() {
+        if self.version < 1 {
             return Err(DomainError::InvalidTemplate {
                 template: self.id.clone(),
-                reason: "template id and name must not be empty".to_string(),
+                reason: "template version must be at least 1".to_string(),
+            });
+        }
+        if !is_valid_identifier(&self.id) || self.name.trim().is_empty() {
+            return Err(DomainError::InvalidTemplate {
+                template: self.id.clone(),
+                reason: "template id must match `^[a-z0-9][a-z0-9_-]{0,63}$` and name must not be empty".to_string(),
             });
         }
         if self.phases.is_empty() {
@@ -161,6 +203,16 @@ impl LifecycleTemplate {
                 return Err(DomainError::InvalidTemplate {
                     template: self.id.clone(),
                     reason: format!("duplicate phase order {}", phase.order),
+                });
+            }
+            if phase
+                .required_deliverables
+                .iter()
+                .any(|d| d.trim().is_empty())
+            {
+                return Err(DomainError::InvalidTemplate {
+                    template: self.id.clone(),
+                    reason: format!("phase `{}` contains an empty required_deliverables entry", phase.id),
                 });
             }
         }
@@ -202,6 +254,12 @@ impl LifecycleTemplate {
                     reason: "every transition must have a non-empty id and name".to_string(),
                 });
             }
+            if !tr.kind.is_template_edge() {
+                return Err(DomainError::InvalidTemplate {
+                    template: self.id.clone(),
+                    reason: format!("transition `{}` uses history-only kind `{}`", tr.id, tr.kind),
+                });
+            }
             if !transition_ids.insert(tr.id.as_str()) {
                 return Err(DomainError::InvalidTemplate {
                     template: self.id.clone(),
@@ -212,6 +270,12 @@ impl LifecycleTemplate {
                 return Err(DomainError::InvalidTemplate {
                     template: self.id.clone(),
                     reason: format!("transition `{}` cannot loop to self", tr.id),
+                });
+            }
+            if tr.required_deliverables.iter().any(|d| d.trim().is_empty()) {
+                return Err(DomainError::InvalidTemplate {
+                    template: self.id.clone(),
+                    reason: format!("transition `{}` contains an empty required_deliverables entry", tr.id),
                 });
             }
             let from_phase = phase_map.get(tr.from.as_str()).ok_or_else(|| {
@@ -229,6 +293,15 @@ impl LifecycleTemplate {
 
             match tr.kind {
                 TransitionKind::Forward => {
+                    if from_phase.terminal {
+                        return Err(DomainError::InvalidTemplate {
+                            template: self.id.clone(),
+                            reason: format!(
+                                "terminal phase `{}` cannot define forward transition `{}`",
+                                tr.from, tr.id
+                            ),
+                        });
+                    }
                     if to_phase.order <= from_phase.order {
                         return Err(DomainError::InvalidTemplate {
                             template: self.id.clone(),
@@ -244,6 +317,15 @@ impl LifecycleTemplate {
                         .push(tr.to.as_str());
                 }
                 TransitionKind::Backward => {
+                    if from_phase.terminal {
+                        return Err(DomainError::InvalidTemplate {
+                            template: self.id.clone(),
+                            reason: format!(
+                                "terminal phase `{}` cannot define backward transition `{}`",
+                                tr.from, tr.id
+                            ),
+                        });
+                    }
                     if to_phase.order >= from_phase.order {
                         return Err(DomainError::InvalidTemplate {
                             template: self.id.clone(),
@@ -259,12 +341,26 @@ impl LifecycleTemplate {
                         return Err(DomainError::InvalidTemplate {
                             template: self.id.clone(),
                             reason: format!(
-                                "reopen transition `{}` must originate at a terminal phase and target a non-terminal phase",
+                                "reopen transition `{}` must start at a terminal phase and enter a non-terminal phase",
                                 tr.id
                             ),
                         });
                     }
                 }
+                TransitionKind::Migration | TransitionKind::Init => unreachable!(),
+            }
+        }
+
+        // Invariant 7: every non-terminal phase must have at least one outgoing forward transition.
+        for phase in &self.phases {
+            if !phase.terminal && !forward_adj.contains_key(phase.id.as_str()) {
+                return Err(DomainError::InvalidTemplate {
+                    template: self.id.clone(),
+                    reason: format!(
+                        "non-terminal phase `{}` has no outgoing forward transition",
+                        phase.id
+                    ),
+                });
             }
         }
 
