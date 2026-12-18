@@ -20,6 +20,7 @@ use crate::error::{StoreError, StoreResult};
 use crate::migrations::{
     apply_v1_migrations, configure_connection, ensure_private_dir, format_compact_utc,
     format_rfc3339_utc, read_opt_timestamp, read_timestamp, set_file_mode_0600, verify_no_symlink,
+    SCHEMA_VERSION,
 };
 use crate::registry::GlobalRegistry;
 
@@ -72,6 +73,45 @@ impl ProjectStore {
         configure_connection(&conn, false)?;
         apply_v1_migrations(&mut conn, unix_now())?;
         Ok(Self { conn, path: None })
+    }
+
+    /// Open an existing `.aikya.db` read-only for low-latency status queries.
+    pub fn open_readonly(path: impl AsRef<Path>) -> StoreResult<Self> {
+        let path = path.as_ref().to_path_buf();
+        verify_no_symlink(&path)?;
+        if !path.is_file() {
+            return Err(StoreError::NotFound(format!(
+                "project database `{}` does not exist",
+                path.display()
+            )));
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags)?;
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA query_only = ON;",
+        )?;
+        let applied: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+                [SCHEMA_VERSION],
+                |row| row.get(0),
+            )
+            .map_err(|_| {
+                StoreError::Integrity(format!(
+                    "database `{}` lacks v{SCHEMA_VERSION} schema_migrations",
+                    path.display()
+                ))
+            })?;
+        if applied == 0 {
+            return Err(StoreError::Integrity(format!(
+                "database `{}` lacks v{SCHEMA_VERSION} schema migration",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            conn,
+            path: Some(path),
+        })
     }
 
     /// Open an existing SQLite file read-only and verify integrity without mutating bytes.
