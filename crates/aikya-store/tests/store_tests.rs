@@ -337,6 +337,55 @@ fn symlinked_databases_are_refused() {
 }
 
 #[test]
+fn open_readonly_reads_initialized_db_and_rejects_unmigrated_or_symlinked_files() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join(".aikya.db");
+    let mut store = ProjectStore::open(&db_path).unwrap();
+    let manifest =
+        Manifest::new("p-ro", "ro-demo", "RO Demo", "minimal-v1", Some(ToolchainKind::Rust))
+            .unwrap();
+    store
+        .init_project(&manifest, &dir.path().to_string_lossy(), "cli", 100)
+        .unwrap();
+    drop(store);
+
+    let ro = ProjectStore::open_readonly(&db_path).unwrap();
+    let state = ro.project_state().unwrap();
+    assert_eq!(state.slug, "ro-demo");
+    assert_eq!(state.current_phase, "active");
+    let query_only: i64 = ro
+        .connection()
+        .query_row("PRAGMA query_only;", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(query_only, 1);
+    assert!(ro
+        .connection()
+        .execute("UPDATE project_state SET current_phase = 'paused' WHERE id = 1", [])
+        .is_err());
+
+    let missing = dir.path().join("missing.db");
+    assert!(matches!(
+        ProjectStore::open_readonly(&missing),
+        Err(StoreError::NotFound(_))
+    ));
+
+    let unmigrated = dir.path().join("empty.db");
+    let empty_conn = rusqlite::Connection::open(&unmigrated).unwrap();
+    drop(empty_conn);
+    assert!(matches!(
+        ProjectStore::open_readonly(&unmigrated),
+        Err(StoreError::Integrity(_))
+    ));
+
+    let link_db = dir.path().join("ro-link.db");
+    symlink(&db_path, &link_db).unwrap();
+    assert!(matches!(
+        ProjectStore::open_readonly(&link_db),
+        Err(StoreError::Integrity(_))
+    ));
+}
+
+#[test]
 fn concurrent_wal_opens_and_writes_do_not_fail_or_collide() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join(".aikya.db");

@@ -323,7 +323,7 @@ pub struct MilestoneProgress {
     pub ready_to_complete: bool,
 }
 
-/// Compute milestone completion state excluding cancelled work items and rejected deliverables.
+/// Compute milestone completion state excluding canceled work items and rejected deliverables.
 pub fn compute_milestone_progress(
     milestone_id: &str,
     items: &[WorkItem],
