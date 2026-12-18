@@ -584,7 +584,7 @@ if status is-interactive
         test (count $files) -gt 0; or return 0
 
         if command -q aikya
-            set -l a_args editor open
+            set -l a_args editor open --focus
             if set -q TMUX_PANE; and string match -qr '^%[0-9]+$' -- "$TMUX_PANE"
                 set -a a_args --pane "$TMUX_PANE"
             end
@@ -594,13 +594,22 @@ if status is-interactive
             if string match -qr '^[1-9][0-9]*$' -- "$col"
                 set -a a_args --column "$col"
             end
-            command aikya $a_args -- $files
+            set -l err_f (command mktemp 2>/dev/null)
+            if test -n "$err_f"
+                command aikya $a_args -- $files >/dev/null 2>"$err_f"
+            else
+                command aikya $a_args -- $files >/dev/null 2>/dev/null
+            end
             set -l rc $status
             if test $rc -eq 0
+                test -n "$err_f"; and command rm -f -- "$err_f"
                 return 0
             else if test $rc -ne 3
+                test -n "$err_f" -a -s "$err_f"; and command cat -- "$err_f" >&2
+                test -n "$err_f"; and command rm -f -- "$err_f"
                 return $rc
             end
+            test -n "$err_f"; and command rm -f -- "$err_f"
         end
 
         set -l conf "$HOME/.config/tmux"

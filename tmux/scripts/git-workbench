@@ -236,15 +236,22 @@ open_in_editor() {
   ((${#abs[@]})) || return 0
 
   if have aikya; then
-    local -a a_args=(editor open)
+    local -a a_args=(editor open --focus)
     [[ -n "$pane" ]] && a_args+=(--pane "$pane")
     a_args+=(-- "${abs[@]}")
-    local rc=0
-    if aikya "${a_args[@]}"; then
+    local rc=0 err_f=""
+    err_f="$(mktemp 2>/dev/null || true)"
+    if aikya "${a_args[@]}" >/dev/null 2>"${err_f:-/dev/null}"; then
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
       return 0
     else
       rc=$?
-      (( rc != 3 )) && return "$rc"
+      if (( rc != 3 )); then
+        [[ -n "$err_f" && -s "$err_f" ]] && cat "$err_f" >&2
+        [[ -n "$err_f" ]] && rm -f -- "$err_f"
+        return "$rc"
+      fi
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
     fi
   fi
 

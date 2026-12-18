@@ -58,17 +58,24 @@ route_editor() {
   pane="$(origin_pane)"
 
   if have aikya; then
-    local -a args=(editor open)
+    local -a args=(editor open --focus)
     [[ -n "$pane" ]] && args+=(--pane "$pane")
     [[ "$line" =~ ^[1-9][0-9]*$ ]] && args+=(--line "$line")
     [[ "$col" =~ ^[1-9][0-9]*$ ]] && args+=(--column "$col")
     args+=(-- "$@")
-    if aikya "${args[@]}"; then
+    local err_f=""
+    err_f="$(mktemp 2>/dev/null || true)"
+    if aikya "${args[@]}" >/dev/null 2>"${err_f:-/dev/null}"; then
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
       return 0
     else
       rc=$?
-      # Exit 3 = no Managed Editor running without --create -> fall back to local nvim/editor.
-      (( rc != 3 )) && return "$rc"
+      if (( rc != 3 )); then
+        [[ -n "$err_f" && -s "$err_f" ]] && cat "$err_f" >&2
+        [[ -n "$err_f" ]] && rm -f -- "$err_f"
+        return "$rc"
+      fi
+      [[ -n "$err_f" ]] && rm -f -- "$err_f"
     fi
   fi
 
@@ -467,9 +474,7 @@ def run_aikya(args):
 rows = None
 err = None
 if flt == "ready":
-    rows, err = run_aikya(["work", "ready"])
-    if rows is None:
-        rows, err = run_aikya(["work", "queue"])
+    rows, err = run_aikya(["work", "queue"])
 else:
     rows, err = run_aikya(["issue", "list"])
 
@@ -562,7 +567,7 @@ cmd_aikya_issue_files() {
   while IFS= read -r -d '' f; do
     [[ -e "$f" ]] && files+=("$f")
   done < <(python3 - "$cwd" "$key" <<'PY'
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 
 cwd, key = sys.argv[1], sys.argv[2]
 p = subprocess.run(["aikya", "--json", "--project", cwd, "issue", "show", key], capture_output=True, text=True)
@@ -586,10 +591,28 @@ for field in ("files", "linked_files", "paths", "links", "file_path", "source_pa
                 cand.append(entry)
             elif isinstance(entry, dict) and isinstance(entry.get("path"), str):
                 cand.append(entry["path"])
+desc = item.get("description") or ""
+if isinstance(desc, str) and desc:
+    for m in re.findall(r"`([^`\r\n]+)`|([A-Za-z0-9_./-]+\.[A-Za-z0-9_]+)", desc):
+        tok = (m[0] or m[1]).strip()
+        if tok and ("/" in tok or "." in tok):
+            cand.append(tok)
+ms_id = item.get("milestone_id")
+if ms_id:
+    dp = subprocess.run(["aikya", "--json", "--project", cwd, "deliverable", "list"], capture_output=True, text=True)
+    if dp.returncode == 0:
+        try:
+            dd = json.loads(dp.stdout)
+            if dd.get("ok"):
+                for d in dd.get("result") or []:
+                    if d.get("milestone_id") == ms_id and isinstance(d.get("artifact_path"), str):
+                        cand.append(d["artifact_path"])
+        except Exception:
+            pass
 seen = set()
 for raw in cand:
     pabs = raw if os.path.isabs(raw) else os.path.join(cwd, raw)
-    if os.path.exists(pabs) and pabs not in seen:
+    if os.path.isfile(pabs) and pabs not in seen:
         seen.add(pabs)
         sys.stdout.buffer.write(pabs.encode("utf-8", "surrogateescape") + b"\x00")
 PY
@@ -607,20 +630,20 @@ cmd_aikya_issue_status() {
   key="$(cmd_aikya_issue_resolve "$id")" || return 1
   have aikya || return 1
   case "$target" in
-    in_progress|start)
-      aikya --project "$cwd" issue update "$key" --status in_progress 2>/dev/null \
-        || aikya --project "$cwd" work start "$key"
+    start)
+      aikya --project "$cwd" work start "$key"
       ;;
-    done|close|closed)
-      aikya --project "$cwd" issue close "$key" 2>/dev/null \
-        || aikya --project "$cwd" issue update "$key" --status done
+    close|closed)
+      aikya --project "$cwd" issue status "$key" done
       ;;
-    open|blocked|ready|review)
-      aikya --project "$cwd" issue update "$key" --status "$target" 2>/dev/null \
-        || aikya --project "$cwd" issue transition "$key" "$target"
+    review)
+      aikya --project "$cwd" issue status "$key" in_review
+      ;;
+    open|in_progress|blocked|in_review|done|cancelled)
+      aikya --project "$cwd" issue status "$key" "$target"
       ;;
     *)
-      note "unsupported status transition: $target"
+      note "unsupported status transition: $target (use open|in_progress|blocked|in_review|done|cancelled)"
       return 2
       ;;
   esac
@@ -641,13 +664,16 @@ import json, os, subprocess, sys, tempfile
 cwd, idx_file = sys.argv[1], sys.argv[2]
 
 def discover():
-    for sub in (["task", "discover"], ["task", "detect"]):
+    for sub in (["task", "detect"], ["run", "list"]):
         p = subprocess.run(["aikya", "--json", "--project", cwd, *sub], capture_output=True, text=True)
         if p.returncode == 0:
             try:
                 data = json.loads(p.stdout)
                 if data.get("ok"):
-                    return data.get("result", [])
+                    res = data.get("result", [])
+                    if isinstance(res, dict) and "tasks" in res:
+                        return res["tasks"]
+                    return res
             except Exception:
                 pass
     return []
@@ -663,7 +689,8 @@ try:
         else:
             for idx, t in enumerate(tasks):
                 tc = str(t.get("toolchain", "generic"))
-                act = str(t.get("action", t.get("id", "run")))
+                raw_id = str(t.get("id", "run"))
+                act = str(t.get("workflow_kind") or t.get("action") or raw_id.split(":")[-1])
                 argv = t.get("argv", t.get("command_argv", []))
                 cmd_disp = " ".join(str(x) for x in argv).replace("\t", " ").replace("\n", " ")
                 out.write(tc.encode("utf-8") + b"\x00")
@@ -713,7 +740,7 @@ cmd_aikya_task_run() {
   local tc="${records[$base]}" act="${records[$((base + 1))]}"
   [[ "$tc" != "__EMPTY__" && -n "$act" ]] || return 0
   have aikya || return 1
-  aikya --project "$cwd" run exec "$act" --toolchain "$tc" || aikya --project "$cwd" run "$act" --toolchain "$tc"
+  aikya --project "$cwd" run exec "$act" --toolchain "$tc"
 }
 
 cmd_aikya_projects() {

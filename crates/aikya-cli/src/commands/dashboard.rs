@@ -717,7 +717,7 @@ pub(crate) fn render_ansi(
     writeln!(out)?;
     writeln!(
         out,
-        "{}Actions: Prefix+A AIKYA menu · aikya work ready · aikya lifecycle status{}",
+        "{}Actions: Prefix+A AIKYA menu · aikya work queue · aikya lifecycle status{}",
         p.dim, p.reset
     )?;
     Ok(())
