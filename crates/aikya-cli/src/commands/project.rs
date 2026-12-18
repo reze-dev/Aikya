@@ -10,7 +10,9 @@ use aikya_adapters::{
     detect_toolchains, session_name_for, CliGitAdapter, GitAdapter, StdProcessRunner,
 };
 use aikya_domain::{builtin_template, ToolchainKind};
-use aikya_store::{unix_now, GlobalRegistry, IntegrityReport, ProjectStore, RegisteredProject};
+use aikya_store::{
+    unix_now, GlobalRegistry, IntegrityReport, ProjectStore, RegisteredProject, StoreError,
+};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -92,15 +94,14 @@ pub fn handle(
 }
 
 fn handle_status(project_opt: Option<&Path>, mode: OutputMode) -> Result<(), CliError> {
-    let (root, store) = open_store_from(project_opt)?;
+    let (root, store) = open_readonly_store_from(project_opt)?;
     let state = store.project_state()?;
     let items = store.list_work_items(None, None)?;
     let open_items = items.iter().filter(|i| !i.status.is_closed()).count();
     let milestones = store.list_milestones()?;
     let workflows = store.list_workflow_executions()?;
     let toolchains = detect_toolchains(&root);
-    let runner = StdProcessRunner;
-    let wt = CliGitAdapter::new(&runner).resolve_worktree(&root).ok();
+    let (branch, is_linked_worktree) = resolve_git_status_fast(&root);
 
     #[derive(Serialize)]
     struct StatusResult {
@@ -133,8 +134,8 @@ fn handle_status(project_opt: Option<&Path>, mode: OutputMode) -> Result<(), Cli
         milestones: milestones.len(),
         workflow_executions: workflows.len(),
         toolchains,
-        branch: wt.as_ref().and_then(|w| w.branch.clone()),
-        is_linked_worktree: wt.as_ref().is_some_and(|w| w.is_linked_worktree),
+        branch,
+        is_linked_worktree,
     };
     emit(&res, mode, |r| {
         if mode == OutputMode::Tsv {
@@ -285,7 +286,7 @@ fn handle_validate(
         )));
     }
 
-    let store = ProjectStore::open(&db_path)?;
+    let store = open_readonly_with_recovery(&db_path)?;
     let state = store.project_state()?;
     if state.template_id != manifest.lifecycle.template
         || state.template_version != manifest.lifecycle.template_version
@@ -465,7 +466,7 @@ fn handle_list(mode: OutputMode) -> Result<(), CliError> {
 }
 
 fn handle_info(project_opt: Option<&Path>, mode: OutputMode) -> Result<(), CliError> {
-    let (_, store) = open_store_from(project_opt)?;
+    let (_, store) = open_readonly_store_from(project_opt)?;
     let state = store.project_state()?;
     emit(&state, mode, |s| {
         if mode == OutputMode::Tsv {
@@ -643,6 +644,81 @@ fn open_store_from(project_opt: Option<&Path>) -> Result<(PathBuf, ProjectStore)
     }
     let store = ProjectStore::open(&db_path)?;
     Ok((root, store))
+}
+
+fn open_readonly_store_from(project_opt: Option<&Path>) -> Result<(PathBuf, ProjectStore), CliError> {
+    let start = project_opt.unwrap_or_else(|| Path::new("."));
+    let root = find_project_root(start)?;
+    let db_path = root.join(DB_FILENAME);
+    reject_symlink(&db_path)?;
+    reject_symlink(&root.join(".aikya.db-wal"))?;
+    reject_symlink(&root.join(".aikya.db-shm"))?;
+    if !db_path.is_file() {
+        return Err(CliError::NotFound(format!(
+            "project database not found at {}, run `aikya init` first",
+            db_path.display()
+        )));
+    }
+    let store = open_readonly_with_recovery(&db_path)?;
+    Ok((root, store))
+}
+
+fn open_readonly_with_recovery(db_path: &Path) -> Result<ProjectStore, CliError> {
+    match ProjectStore::open_readonly(db_path) {
+        Ok(store) => Ok(store),
+        Err(StoreError::Sqlite(_)) => ProjectStore::open(db_path).map_err(Into::into),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Resolve Git branch and linked-worktree state in-process when `.git` lives at `root`.
+fn resolve_git_status_fast(root: &Path) -> (Option<String>, bool) {
+    let dot_git = root.join(".git");
+    if let Ok(meta) = fs::symlink_metadata(&dot_git) {
+        if meta.is_dir() {
+            return (read_git_head_branch(&dot_git), false);
+        }
+        if meta.is_file() {
+            if let Ok(raw) = fs::read_to_string(&dot_git) {
+                if let Some(gitdir_raw) = raw.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))
+                {
+                    let gitdir_trimmed = gitdir_raw.trim();
+                    let gitdir = if Path::new(gitdir_trimmed).is_absolute() {
+                        PathBuf::from(gitdir_trimmed)
+                    } else {
+                        root.join(gitdir_trimmed)
+                    };
+                    let is_linked = gitdir.join("commondir").is_file();
+                    return (read_git_head_branch(&gitdir), is_linked);
+                }
+            }
+        }
+    }
+    let runner = StdProcessRunner;
+    match CliGitAdapter::new(&runner).resolve_worktree(root) {
+        Ok(wt) => (wt.branch, wt.is_linked_worktree),
+        Err(_) => (None, false),
+    }
+}
+
+fn read_git_head_branch(git_dir: &Path) -> Option<String> {
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let trimmed = head.trim();
+    if let Some(symref) = trimmed.strip_prefix("ref:") {
+        let ref_path = symref.trim();
+        let branch = ref_path
+            .strip_prefix("refs/heads/")
+            .unwrap_or(ref_path)
+            .trim();
+        if branch.is_empty() {
+            None
+        } else {
+            Some(branch.to_string())
+        }
+    } else {
+        // Detached HEAD OID.
+        None
+    }
 }
 
 fn missing_gitignore_entries(root: &Path) -> Result<Vec<String>, CliError> {
@@ -879,6 +955,37 @@ mod tests {
 
         let store = ProjectStore::open(repo.join(".aikya.db")).unwrap();
         assert_eq!(store.project_state().unwrap().current_phase, "completed");
+    }
+
+    #[test]
+    fn fast_git_status_handles_regular_linked_worktree_unborn_and_detached_head() {
+        let base = tempdir().unwrap();
+
+        // Regular repo with branch `main`.
+        let reg = base.path().join("reg");
+        fs::create_dir_all(reg.join(".git")).unwrap();
+        fs::write(reg.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(
+            resolve_git_status_fast(&reg),
+            (Some("main".to_string()), false)
+        );
+
+        // Detached HEAD returns None branch and false linked.
+        fs::write(reg.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(resolve_git_status_fast(&reg), (None, false));
+
+        // Linked worktree file with gitdir + commondir.
+        let wt = base.path().join("wt");
+        let wt_gitdir = base.path().join("main/.git/worktrees/wt");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&wt_gitdir).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_gitdir.display())).unwrap();
+        fs::write(wt_gitdir.join("commondir"), "../..\n").unwrap();
+        fs::write(wt_gitdir.join("HEAD"), "ref: refs/heads/feat/fast\n").unwrap();
+        assert_eq!(
+            resolve_git_status_fast(&wt),
+            (Some("feat/fast".to_string()), true)
+        );
     }
 
     #[test]
