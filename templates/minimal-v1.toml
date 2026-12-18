@@ -40,7 +40,7 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Pause active project work."
 
 [[transitions]]
@@ -53,7 +53,7 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Resume paused project work."
 
 [[transitions]]
@@ -66,7 +66,7 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["summary-note"]
 required_work_items_closed = true
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Complete active project once work items close."
 
 [[transitions]]
@@ -79,7 +79,7 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = true
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Complete paused project."
 
 [[transitions]]
@@ -92,5 +92,5 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Reopen completed project back to active."

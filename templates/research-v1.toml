@@ -64,8 +64,8 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["research-proposal"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Move from hypothesis formulation to exploration."
+min_passed_workflows = []
+description = "Move from Hypothesis formulation to Exploration."
 
 [[transitions]]
 id = "exploration-to-experiment"
@@ -77,8 +77,21 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["exploration-notes"]
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Begin controlled experiments after exploration."
+min_passed_workflows = []
+description = "Begin controlled experiments after Exploration."
+
+[[transitions]]
+id = "exploration-back-to-hypothesis"
+name = "Refine Hypothesis"
+from = "exploration"
+to = "hypothesis"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Hypothesis when exploration invalidates assumptions."
 
 [[transitions]]
 id = "experiment-to-analysis"
@@ -90,21 +103,21 @@ requires_approval = false
 approval_role = ""
 required_deliverables = ["experiment-log"]
 required_work_items_closed = false
-min_passed_workflows = 1
+min_passed_workflows = ["test"]
 description = "Analyze recorded experimental measurements."
 
 [[transitions]]
-id = "experiment-back-to-hypothesis"
-name = "Refine Hypothesis"
+id = "experiment-back-to-exploration"
+name = "Revise Exploration"
 from = "experiment"
-to = "hypothesis"
+to = "exploration"
 kind = "backward"
 requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to hypothesis when experiment invalidates assumptions."
+min_passed_workflows = []
+description = "Return to Exploration when experiments expose missing baselines."
 
 [[transitions]]
 id = "analysis-to-synthesis"
@@ -116,8 +129,8 @@ requires_approval = true
 approval_role = "reviewer"
 required_deliverables = ["analysis-report"]
 required_work_items_closed = true
-min_passed_workflows = 0
-description = "Promote verified analysis to final synthesis."
+min_passed_workflows = []
+description = "Promote verified analysis to final Synthesis."
 
 [[transitions]]
 id = "analysis-back-to-experiment"
@@ -129,8 +142,8 @@ requires_approval = false
 approval_role = ""
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
-description = "Return to experiment when analysis requires more data."
+min_passed_workflows = []
+description = "Return to Experiment when analysis requires more data."
 
 [[transitions]]
 id = "synthesis-to-archived"
@@ -142,8 +155,21 @@ requires_approval = true
 approval_role = "lead"
 required_deliverables = ["synthesis-brief"]
 required_work_items_closed = true
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Archive completed research investigation."
+
+[[transitions]]
+id = "synthesis-back-to-experiment"
+name = "Revalidate Measurements"
+from = "synthesis"
+to = "experiment"
+kind = "backward"
+requires_approval = false
+approval_role = ""
+required_deliverables = []
+required_work_items_closed = false
+min_passed_workflows = []
+description = "Return to Experiment when synthesis review requires new runs."
 
 [[transitions]]
 id = "archived-reopen-hypothesis"
@@ -155,5 +181,5 @@ requires_approval = true
 approval_role = "lead"
 required_deliverables = []
 required_work_items_closed = false
-min_passed_workflows = 0
+min_passed_workflows = []
 description = "Reopen archived investigation with a revised hypothesis."
