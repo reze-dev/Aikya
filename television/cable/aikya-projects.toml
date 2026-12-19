@@ -1,0 +1,23 @@
+[metadata]
+name = "aikya-projects"
+description = "Switch AIKYA projects and workspaces with compact dashboard preview"
+
+[source]
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" projects'''
+no_sort = true
+display = "{split:\t:1}  (phase={split:\t:2})  {split:\t:3}"
+output = "{split:\t:0}"
+
+[preview]
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" project-preview {split:\t:0}'''
+
+[keybindings]
+ctrl-o = "actions:open"
+
+[actions.open]
+description = "Open selected project in its Tmux workspace"
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" project-open {split:\t:0}'''
+mode = "execute"
+
+[ui]
+preview_panel = { header = "{split:\t:1} | {split:\t:2}" }

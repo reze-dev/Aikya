@@ -384,7 +384,7 @@ class TestNotesPickerAndPaletteDelegation(unittest.TestCase):
         if not shutil.which("tmux") or not shutil.which("nvim"):
             self.skipTest("tmux or nvim not installed")
 
-        with tempfile.TemporaryDirectory(prefix="ak-nd-pick-") as td:
+        with tempfile.TemporaryDirectory(prefix="ak-nd-pick-", ignore_cleanup_errors=True) as td:
             base = Path(td)
             env = _isolated_env(base)
             sock_name = f"ak-np-{os.getpid()}"

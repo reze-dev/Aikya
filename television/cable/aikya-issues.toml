@@ -1,0 +1,33 @@
+[metadata]
+name = "aikya-issues"
+description = "Browse AIKYA work items (open, ready, all) with inspect, start, and Managed Neovim routing"
+
+[source]
+command = [
+  { name = "Open Issues", run = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issues open''' },
+  { name = "Ready Work", run = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issues ready''' },
+  { name = "All Issues", run = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issues all''' },
+]
+no_sort = true
+display = "{split:\t:1}  ({split:\t:2} | {split:\t:3} | {split:\t:4})  {split:\t:5}"
+output = "{split:\t:0}"
+
+[preview]
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issue-preview {split:\t:0}'''
+
+[keybindings]
+ctrl-s = "actions:start"
+ctrl-e = "actions:open-files"
+
+[actions.start]
+description = "Start work on the selected issue (aikya work start)"
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issue-start {split:\t:0}'''
+mode = "execute"
+
+[actions.open-files]
+description = "Open issue-linked files in Managed Neovim"
+command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issue-files {split:\t:0}'''
+mode = "execute"
+
+[ui]
+preview_panel = { header = "{split:\t:1} [{split:\t:3}]" }

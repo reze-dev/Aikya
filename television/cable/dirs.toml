@@ -1,15 +1,17 @@
 [metadata]
 name = "dirs"
-description = "Search directories in the current workspace (fd with POSIX find fallback)"
+description = "Search directories in the current workspace (NUL-indexed opaque IDs)"
 
 [source]
 command = [
-  { name = "Default", run = "if command -v fd >/dev/null 2>&1; then fd --type d --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type d -print | sed 's|^\\./||'; fi" },
-  { name = "Hidden", run = "if command -v fd >/dev/null 2>&1; then fd --type d --hidden --strip-cwd-prefix --exclude .git; else find . -path '*/.git' -prune -o -type d -print | sed 's|^\\./||'; fi" },
+  { name = "Default", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" dirs-source default; elif command -v fd >/dev/null 2>&1; then fd --type d --strip-cwd-prefix --exclude .git | awk "{print NR-1 \"\t\" \$0}"; else find . -path "*/.git" -prune -o -type d -print | sed "s|^\\./||" | awk "{print NR-1 \"\t\" \$0}"; fi' },
+  { name = "Hidden", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" dirs-source hidden; elif command -v fd >/dev/null 2>&1; then fd --type d --hidden --strip-cwd-prefix --exclude .git | awk "{print NR-1 \"\t\" \$0}"; else find . -path "*/.git" -prune -o -type d -print | sed "s|^\\./||" | awk "{print NR-1 \"\t\" \$0}"; fi' },
 ]
+display = '{split:\t:1}'
+output = '{split:\t:1}'
 
 [preview]
-command = "if command -v eza >/dev/null 2>&1; then eza --tree --level=2 --color=always --icons=auto --group-directories-first -- '{}'; else ls -la --color=always -- '{}' 2>/dev/null || ls -la -- '{}'; fi"
+command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" dirs-preview {split:\t:0}'
 
 [keybindings]
 shortcut = "f2"

@@ -1,25 +1,79 @@
 [metadata]
 name = "k8s"
-description = "Read-only Kubernetes/OpenShift inspection (active context & namespace visible; oc optional)"
+description = "Read-only Kubernetes/OpenShift inspection (active context & namespace pinned; All Namespaces explicit)"
 
 [source]
 command = [
-  { name = "Pods", run = '''sh -c '
+  { name = "Pods (Active Namespace)", run = '''sh -c '
 cli=""
 if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
 if [ -z "$cli" ]; then
   printf "info\t-\t-\t(unavailable)\tkubectl/oc not installed\n"
   exit 0
 fi
-ctx="$("$cli" config current-context 2>/dev/null || echo "none")"
-ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+ctx="${AIKYA_K8S_CONTEXT:-$("$cli" config current-context 2>/dev/null || echo "none")}"
+[ -n "$ctx" ] || ctx="none"
+ns="${AIKYA_K8S_NAMESPACE:-}"
+if [ -z "$ns" ] && [ "$cli" = "oc" ]; then
+  ns="$(oc project -q 2>/dev/null || true)"
+fi
+if [ -z "$ns" ]; then
+  if [ "$ctx" != "none" ]; then
+    ns="$("$cli" config view --context "$ctx" --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  else
+    ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  fi
+fi
 [ -n "$ns" ] || ns="default"
-lines="$("$cli" get pods -A --request-timeout=2s --no-headers 2>/dev/null || true)"
-if [ -z "$lines" ]; then
-  printf "context\t%s\t%s\t%s\tno reachable cluster or 0 pods (cli=%s)\n" "$ctx" "$ns" "$ctx" "$cli"
+if [ "$ctx" != "none" ]; then
+  lines="$("$cli" get pods --context "$ctx" -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+else
+  lines="$("$cli" get pods -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+fi
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  err="$(printf "%s" "$lines" | head -n 1 | tr "\t\r\n" "   ")"
+  printf "error\t%s\t%s\t(%s)\tcluster/auth error: %s\n" "$ctx" "$ns" "$cli" "$err"
   exit 0
 fi
-printf "%s\n" "$lines" | while read -r p_ns p_name p_ready p_status p_rest p_age _; do
+if [ -z "$lines" ]; then
+  printf "context\t%s\t%s\t%s\t0 pods in namespace %s (cli=%s)\n" "$ctx" "$ns" "$ctx" "$ns" "$cli"
+  exit 0
+fi
+printf "%s\n" "$lines" | while read -r c1 c2 c3 c4 c5 c6 _; do
+  [ -n "$c1" ] || continue
+  if [ -n "$c6" ]; then
+    printf "pod\t%s\t%s\t%s\t%s (ready %s, age %s)\n" "$ctx" "$c1" "$c2" "$c4" "$c3" "$c6"
+  elif [ -n "$c5" ]; then
+    printf "pod\t%s\t%s\t%s\t%s (ready %s, age %s)\n" "$ctx" "$ns" "$c1" "$c3" "$c2" "$c5"
+  fi
+done
+' ''' },
+  { name = "Pods (All Namespaces)", run = '''sh -c '
+cli=""
+if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
+if [ -z "$cli" ]; then
+  printf "info\t-\t-\t(unavailable)\tkubectl/oc not installed\n"
+  exit 0
+fi
+ctx="${AIKYA_K8S_CONTEXT:-$("$cli" config current-context 2>/dev/null || echo "none")}"
+[ -n "$ctx" ] || ctx="none"
+if [ "$ctx" != "none" ]; then
+  lines="$("$cli" get pods --context "$ctx" -A --request-timeout=2s --no-headers 2>&1)"
+else
+  lines="$("$cli" get pods -A --request-timeout=2s --no-headers 2>&1)"
+fi
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  err="$(printf "%s" "$lines" | head -n 1 | tr "\t\r\n" "   ")"
+  printf "error\t%s\tall\t(%s)\tcluster/auth error: %s\n" "$ctx" "$cli" "$err"
+  exit 0
+fi
+if [ -z "$lines" ]; then
+  printf "context\t%s\tall\t%s\t0 pods across all namespaces (cli=%s)\n" "$ctx" "$ctx" "$cli"
+  exit 0
+fi
+printf "%s\n" "$lines" | while read -r p_ns p_name p_ready p_status _ p_age _; do
   [ -n "$p_name" ] || continue
   printf "pod\t%s\t%s\t%s\t%s (ready %s, age %s)\n" "$ctx" "$p_ns" "$p_name" "$p_status" "$p_ready" "$p_age"
 done
@@ -31,17 +85,42 @@ if [ -z "$cli" ]; then
   printf "info\t-\t-\t(unavailable)\tkubectl/oc not installed\n"
   exit 0
 fi
-ctx="$("$cli" config current-context 2>/dev/null || echo "none")"
-ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+ctx="${AIKYA_K8S_CONTEXT:-$("$cli" config current-context 2>/dev/null || echo "none")}"
+[ -n "$ctx" ] || ctx="none"
+ns="${AIKYA_K8S_NAMESPACE:-}"
+if [ -z "$ns" ] && [ "$cli" = "oc" ]; then
+  ns="$(oc project -q 2>/dev/null || true)"
+fi
+if [ -z "$ns" ]; then
+  if [ "$ctx" != "none" ]; then
+    ns="$("$cli" config view --context "$ctx" --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  else
+    ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  fi
+fi
 [ -n "$ns" ] || ns="default"
-lines="$("$cli" get deployments -A --request-timeout=2s --no-headers 2>/dev/null || true)"
-if [ -z "$lines" ]; then
-  printf "context\t%s\t%s\t%s\tno reachable cluster or 0 deployments\n" "$ctx" "$ns" "$ctx"
+if [ "$ctx" != "none" ]; then
+  lines="$("$cli" get deployments --context "$ctx" -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+else
+  lines="$("$cli" get deployments -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+fi
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  err="$(printf "%s" "$lines" | head -n 1 | tr "\t\r\n" "   ")"
+  printf "error\t%s\t%s\t(%s)\tcluster/auth error: %s\n" "$ctx" "$ns" "$cli" "$err"
   exit 0
 fi
-printf "%s\n" "$lines" | while read -r d_ns d_name d_ready d_uptodate d_avail d_age _; do
-  [ -n "$d_name" ] || continue
-  printf "deployment\t%s\t%s\t%s\tready=%s avail=%s age=%s\n" "$ctx" "$d_ns" "$d_name" "$d_ready" "$d_avail" "$d_age"
+if [ -z "$lines" ]; then
+  printf "context\t%s\t%s\t%s\t0 deployments in namespace %s\n" "$ctx" "$ns" "$ctx" "$ns"
+  exit 0
+fi
+printf "%s\n" "$lines" | while read -r c1 c2 c3 c4 c5 c6 _; do
+  [ -n "$c1" ] || continue
+  if [ -n "$c6" ]; then
+    printf "deployment\t%s\t%s\t%s\tready=%s avail=%s age=%s\n" "$ctx" "$c1" "$c2" "$c3" "$c5" "$c6"
+  elif [ -n "$c5" ]; then
+    printf "deployment\t%s\t%s\t%s\tready=%s avail=%s age=%s\n" "$ctx" "$ns" "$c1" "$c2" "$c4" "$c5"
+  fi
 done
 ' ''' },
   { name = "Services", run = '''sh -c '
@@ -51,17 +130,45 @@ if [ -z "$cli" ]; then
   printf "info\t-\t-\t(unavailable)\tkubectl/oc not installed\n"
   exit 0
 fi
-ctx="$("$cli" config current-context 2>/dev/null || echo "none")"
-ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+ctx="${AIKYA_K8S_CONTEXT:-$("$cli" config current-context 2>/dev/null || echo "none")}"
+[ -n "$ctx" ] || ctx="none"
+ns="${AIKYA_K8S_NAMESPACE:-}"
+if [ -z "$ns" ] && [ "$cli" = "oc" ]; then
+  ns="$(oc project -q 2>/dev/null || true)"
+fi
+if [ -z "$ns" ]; then
+  if [ "$ctx" != "none" ]; then
+    ns="$("$cli" config view --context "$ctx" --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  else
+    ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  fi
+fi
 [ -n "$ns" ] || ns="default"
-lines="$("$cli" get services -A --request-timeout=2s --no-headers 2>/dev/null || true)"
-if [ -z "$lines" ]; then
-  printf "context\t%s\t%s\t%s\tno reachable cluster or 0 services\n" "$ctx" "$ns" "$ctx"
+if [ "$ctx" != "none" ]; then
+  lines="$("$cli" get services --context "$ctx" -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+else
+  lines="$("$cli" get services -n "$ns" --request-timeout=2s --no-headers 2>&1)"
+fi
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  err="$(printf "%s" "$lines" | head -n 1 | tr "\t\r\n" "   ")"
+  printf "error\t%s\t%s\t(%s)\tcluster/auth error: %s\n" "$ctx" "$ns" "$cli" "$err"
   exit 0
 fi
-printf "%s\n" "$lines" | while read -r s_ns s_name s_type s_cip _ s_ports _; do
-  [ -n "$s_name" ] || continue
-  printf "service\t%s\t%s\t%s\t%s %s (%s)\n" "$ctx" "$s_ns" "$s_name" "$s_type" "$s_cip" "$s_ports"
+if [ -z "$lines" ]; then
+  printf "context\t%s\t%s\t%s\t0 services in namespace %s\n" "$ctx" "$ns" "$ctx" "$ns"
+  exit 0
+fi
+printf "%s\n" "$lines" | while read -r c1 c2 c3 c4 c5 c6 _; do
+  [ -n "$c1" ] || continue
+  case "$c2" in
+    ClusterIP|NodePort|LoadBalancer|ExternalName)
+      printf "service\t%s\t%s\t%s\t%s %s (%s)\n" "$ctx" "$ns" "$c1" "$c2" "$c3" "$c5"
+      ;;
+    *)
+      [ -n "$c6" ] && printf "service\t%s\t%s\t%s\t%s %s (%s)\n" "$ctx" "$c1" "$c2" "$c3" "$c4" "$c6"
+      ;;
+  esac
 done
 ' ''' },
   { name = "Contexts", run = '''sh -c '
@@ -93,14 +200,32 @@ if ! command -v helm >/dev/null 2>&1; then
 fi
 cli=""
 if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
-ctx="none"
-[ -n "$cli" ] && ctx="$("$cli" config current-context 2>/dev/null || echo "none")"
-lines="$(helm list -A --short 2>/dev/null || true)"
-if [ -z "$lines" ]; then
-  printf "context\t%s\t-\t%s\tno helm releases or unreachable cluster\n" "$ctx" "$ctx"
+ctx="${AIKYA_K8S_CONTEXT:-none}"
+ns="${AIKYA_K8S_NAMESPACE:-}"
+if [ -n "$cli" ]; then
+  [ "$ctx" = "none" ] && ctx="$("$cli" config current-context 2>/dev/null || echo "none")"
+  if [ -z "$ns" ]; then
+    ns="$("$cli" config view --minify --output "jsonpath={..namespace}" 2>/dev/null || true)"
+  fi
+fi
+[ -n "$ns" ] || ns="default"
+if [ "$ctx" != "none" ]; then
+  lines="$(helm list --kube-context "$ctx" -n "$ns" 2>&1)"
+else
+  lines="$(helm list -n "$ns" 2>&1)"
+fi
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  err="$(printf "%s" "$lines" | head -n 1 | tr "\t\r\n" "   ")"
+  printf "error\t%s\t%s\t(helm)\tcluster/auth error: %s\n" "$ctx" "$ns" "$err"
   exit 0
 fi
-helm list -A 2>/dev/null | tail -n +2 | while read -r r_name r_ns r_rev _ _ r_status r_chart _; do
+rows="$(printf "%s\n" "$lines" | tail -n +2)"
+if [ -z "$rows" ]; then
+  printf "context\t%s\t%s\t%s\t0 helm releases in namespace %s\n" "$ctx" "$ns" "$ctx" "$ns"
+  exit 0
+fi
+printf "%s\n" "$rows" | while read -r r_name r_ns r_rev _ _ r_status r_chart _; do
   [ -n "$r_name" ] || continue
   printf "helm\t%s\t%s\t%s\t%s (%s rev %s)\n" "$ctx" "$r_ns" "$r_name" "$r_chart" "$r_status" "$r_rev"
 done
@@ -118,22 +243,42 @@ if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/de
 printf "Active Context:   %s\nActive Namespace: %s\nMode:             READ-ONLY (no mutations)\n" "$ctx" "$ns"
 if command -v oc >/dev/null 2>&1; then printf "OpenShift CLI:    oc available\n"; else printf "OpenShift CLI:    oc unavailable (using kubectl fallback)\n"; fi
 printf -- "---\n"
+if [ "$kind" = "error" ]; then
+  printf "Cluster or authentication error inspecting ctx=%s ns=%s.\nVerify kubeconfig context and cluster connectivity.\n" "$ctx" "$ns"
+  exit 0
+fi
 if [ -z "$cli" ] || [ "$kind" = "info" ]; then
   printf "Install kubectl (or oc) to inspect Kubernetes resources.\n"
   exit 0
 fi
+ctx_arg=""
+[ -n "$ctx" ] && [ "$ctx" != "none" ] && [ "$ctx" != "-" ] && ctx_arg="$ctx"
 case "$kind" in
   pod)
-    "$cli" describe pod -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 45 || true
-    printf "\n--- logs (tail 30) ---\n"
-    "$cli" logs -n "$ns" --tail=30 --request-timeout=2s -- "$name" 2>/dev/null || true
+    if [ -n "$ctx_arg" ]; then
+      "$cli" describe pod --context "$ctx_arg" -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 45 || true
+      printf "\n--- logs (tail 30) ---\n"
+      "$cli" logs --context "$ctx_arg" -n "$ns" --tail=30 --request-timeout=2s -- "$name" 2>/dev/null || true
+    else
+      "$cli" describe pod -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 45 || true
+      printf "\n--- logs (tail 30) ---\n"
+      "$cli" logs -n "$ns" --tail=30 --request-timeout=2s -- "$name" 2>/dev/null || true
+    fi
     ;;
   deployment|service)
-    "$cli" describe "$kind" -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 70 || true
+    if [ -n "$ctx_arg" ]; then
+      "$cli" describe "$kind" --context "$ctx_arg" -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 70 || true
+    else
+      "$cli" describe "$kind" -n "$ns" --request-timeout=2s -- "$name" 2>/dev/null | head -n 70 || true
+    fi
     ;;
   helm)
     if command -v helm >/dev/null 2>&1; then
-      helm status -n "$ns" -- "$name" 2>/dev/null | head -n 60 || true
+      if [ -n "$ctx_arg" ]; then
+        helm status --kube-context "$ctx_arg" -n "$ns" -- "$name" 2>/dev/null | head -n 60 || true
+      else
+        helm status -n "$ns" -- "$name" 2>/dev/null | head -n 60 || true
+      fi
     fi
     ;;
   context)
@@ -141,6 +286,25 @@ case "$kind" in
     "$cli" config get-contexts -- "$name" 2>/dev/null || true
     ;;
 esac
+' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '{split:\t:3}' '''
+
+[keybindings]
+ctrl-l = "actions:logs"
+
+[actions.logs]
+description = "Stream read-only pod logs in pinned context/namespace"
+mode = "execute"
+command = '''sh -c '
+kind="$1"; ctx="$2"; ns="$3"; name="$4"
+[ "$kind" = "pod" ] || exit 0
+cli=""
+if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
+[ -n "$cli" ] || exit 0
+if [ -n "$ctx" ] && [ "$ctx" != "none" ] && [ "$ctx" != "-" ]; then
+  "$cli" logs --context "$ctx" -n "$ns" -f --tail=200 -- "$name"
+else
+  "$cli" logs -n "$ns" -f --tail=200 -- "$name"
+fi
 ' _ '{split:\t:0}' '{split:\t:1}' '{split:\t:2}' '{split:\t:3}' '''
 
 [ui]

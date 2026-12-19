@@ -1,6 +1,6 @@
 mod cli;
+mod commands;
 mod error;
-mod handlers;
 mod output;
 
 use std::process;
@@ -8,8 +8,8 @@ use std::process;
 use clap::Parser;
 
 use crate::cli::Cli;
+use crate::commands::dispatch;
 use crate::error::ExitCode;
-use crate::handlers::dispatch;
 use crate::output::print_json_error;
 
 fn main() {

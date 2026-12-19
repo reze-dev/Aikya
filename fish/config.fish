@@ -147,13 +147,40 @@ if status is-interactive
             fzf --fish | source
         end
     end
+    if command -q aikya
+        aikya completion fish 2>/dev/null | source
+    end
+
     if command -q tv
         tv init fish | source
         alias tvf 'tv files'
         alias tvd 'tv dirs'
         alias tvp 'tv projects'
         alias tvz 'tv zoxide'
-        alias tvc 'tv code'
+        function tvc --description 'Search code via tv and open at line/column in Managed Neovim'
+            set -l sel (command tv code $argv)
+            test -n "$sel"; or return 0
+            set -l first $sel[1]
+            set -l conf "$HOME/.config/tmux"
+            if set -q TMUX_CONF; and test -n "$TMUX_CONF"
+                set conf "$TMUX_CONF"
+            end
+            if string match -qr '^[0-9]+$' -- "$first"; and not test -e "$first"; and test -x "$conf/scripts/aikya-tv"
+                set -l parts (command "$conf/scripts/aikya-tv" code-resolve "$first" | string split0)
+                if set -q parts[1]; and test -n "$parts[1]"
+                    _aikya_route_editor --line "$parts[2]" --column "$parts[3]" -- "$parts[1]"
+                    return $status
+                end
+            end
+            if string match -rq '^(.+):([0-9]+):([0-9]+)$' -- "$first"
+                set -l m (string match -r '^(.+):([0-9]+):([0-9]+)$' -- "$first")
+                if test -f "$m[2]"
+                    _aikya_route_editor --line "$m[3]" --column "$m[4]" -- "$m[2]"
+                    return $status
+                end
+            end
+            _aikya_route_editor -- $sel
+        end
     end
 
     # ━━ 07 / Superfile ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -524,40 +551,140 @@ if status is-interactive
         end
     end
 
+    function _aikya_route_editor --description 'Route files verbatim to Managed Neovim or local nvim'
+        set -l line ''
+        set -l col ''
+        set -l files
+        set -l i 1
+        set -l argc (count $argv)
+        while test $i -le $argc
+            switch $argv[$i]
+                case --line
+                    set i (math $i + 1)
+                    if test $i -le $argc
+                        set line "$argv[$i]"
+                    end
+                case --column
+                    set i (math $i + 1)
+                    if test $i -le $argc
+                        set col "$argv[$i]"
+                    end
+                case --
+                    if test $i -lt $argc
+                        for j in (seq (math $i + 1) $argc)
+                            set -a files $argv[$j]
+                        end
+                    end
+                    break
+                case '*'
+                    set -a files $argv[$i]
+            end
+            set i (math $i + 1)
+        end
+        test (count $files) -gt 0; or return 0
+
+        if command -q aikya
+            set -l a_args editor open --focus
+            if set -q TMUX_PANE; and string match -qr '^%[0-9]+$' -- "$TMUX_PANE"
+                set -a a_args --pane "$TMUX_PANE"
+            end
+            if string match -qr '^[1-9][0-9]*$' -- "$line"
+                set -a a_args --line "$line"
+            end
+            if string match -qr '^[1-9][0-9]*$' -- "$col"
+                set -a a_args --column "$col"
+            end
+            set -l err_f (command mktemp 2>/dev/null)
+            if test -n "$err_f"
+                command aikya $a_args -- $files >/dev/null 2>"$err_f"
+            else
+                command aikya $a_args -- $files >/dev/null 2>/dev/null
+            end
+            set -l rc $status
+            if test $rc -eq 0
+                test -n "$err_f"; and command rm -f -- "$err_f"
+                return 0
+            else if test $rc -ne 3
+                test -n "$err_f" -a -s "$err_f"; and command cat -- "$err_f" >&2
+                test -n "$err_f"; and command rm -f -- "$err_f"
+                return $rc
+            end
+            test -n "$err_f"; and command rm -f -- "$err_f"
+        end
+
+        set -l conf "$HOME/.config/tmux"
+        if set -q TMUX_CONF; and test -n "$TMUX_CONF"
+            set conf "$TMUX_CONF"
+        end
+        set -l helper "$conf/scripts/editor"
+        if test -x "$helper"
+            set -l e_args --focus
+            if set -q TMUX_PANE; and string match -qr '^%[0-9]+$' -- "$TMUX_PANE"
+                set -a e_args --pane "$TMUX_PANE"
+            end
+            if string match -qr '^[1-9][0-9]*$' -- "$line"
+                set -a e_args --line "$line"
+            end
+            if string match -qr '^[1-9][0-9]*$' -- "$col"
+                set -a e_args --column "$col"
+            end
+            command "$helper" $e_args -- $files
+            return $status
+        end
+
+        if command -q nvim
+            if test (count $files) -eq 1; and string match -qr '^[1-9][0-9]*$' -- "$line"
+                set -l c 1
+                if string match -qr '^[1-9][0-9]*$' -- "$col"
+                    set c "$col"
+                end
+                command nvim "+call cursor($line,$c)" -- $files[1]
+            else
+                command nvim -- $files
+            end
+        else
+            printf 'editor: neither aikya, editor helper, nor nvim is available\n' >&2
+            return 1
+        end
+    end
+
     if command -q fd; and command -q fzf
         function fcd --description 'Fuzzy-select a directory'
+            set -lx SHELL /bin/sh
             set -l dir (command fd --type d --hidden --exclude .git --print0 | command fzf --read0 --print0 | string split0)
             if set -q dir[1]
                 cd -- "$dir[1]"
             end
         end
-        if command -q nvim
-            function fe --description 'Fuzzy-select files for Neovim'
+        if command -q nvim; or command -q aikya
+            function fe --description 'Fuzzy-select files for Managed Neovim (or local nvim)'
+                set -lx SHELL /bin/sh
                 set -l opts --multi --read0 --print0
                 if command -q bat
                     set -a opts --preview 'bat --color=always --style=numbers --line-range=:300 -- {}' --preview-window 'right,60%,border-rounded'
                 end
                 set -l files (command fd --type f --hidden --exclude .git --print0 | command fzf $opts | string split0)
                 if set -q files[1]
-                    command nvim -- $files
+                    _aikya_route_editor -- $files
                 end
             end
         end
     end
 
-    if command -q rg; and command -q fzf; and command -q nvim
-        function frg --description 'Live source search; open result in Neovim'
+    if command -q rg; and command -q fzf; and begin; command -q nvim; or command -q aikya; end
+        function frg --description 'Live source search; open result at line/col in Managed Neovim'
+            set -lx SHELL /bin/sh
             set -l query (string join ' ' -- $argv)
-            set -l selection (command fzf --disabled --delimiter ':' --query="$query" \
-                --bind 'start:reload:rg --line-number --column --no-heading --color=always --smart-case -- {q} || true' \
-                --bind 'change:reload:rg --line-number --column --no-heading --color=always --smart-case -- {q} || true' --ansi)
+            set -l sep (printf '\t')
+            set -l selection (command fzf --disabled --delimiter "$sep" --nth=1,2,4.. --query="$query" \
+                --bind 'start:reload:rg --field-match-separator="\t" --line-number --column --no-heading --color=always --smart-case -- {q} || true' \
+                --bind 'change:reload:rg --field-match-separator="\t" --line-number --column --no-heading --color=always --smart-case -- {q} || true' --ansi)
             if test -z "$selection"
                 return 0
             end
-            # Standard colon-delimited rg output; paths containing colons unsupported.
-            set -l fields (string split --max 3 ':' -- "$selection")
+            set -l fields (string split --max 3 "$sep" -- "$selection")
             if set -q fields[3]; and string match -qr '^[0-9]+$' -- "$fields[2]"; and string match -qr '^[0-9]+$' -- "$fields[3]"
-                command nvim "+call cursor($fields[2],$fields[3])" -- "$fields[1]"
+                _aikya_route_editor --line "$fields[2]" --column "$fields[3]" -- "$fields[1]"
             end
         end
     end

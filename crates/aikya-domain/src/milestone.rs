@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::error::{DomainError, DomainResult};
-use crate::work_item::{WorkItem, WorkItemKind};
+use crate::work_item::{WorkItem, WorkItemKind, WorkItemStatus};
 
 /// State Machine 3: Milestone progression state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,7 +43,7 @@ impl MilestoneStatus {
         matches!(
             (self, next),
             (Self::Planned, Self::Active | Self::Cancelled)
-                | (Self::Active, Self::Completed | Self::Cancelled)
+                | (Self::Active, Self::Planned | Self::Completed | Self::Cancelled)
                 | (Self::Completed | Self::Cancelled, Self::Active)
         )
     }
@@ -67,6 +67,74 @@ pub struct Milestone {
     pub due_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl Milestone {
+    pub fn validate(&self) -> DomainResult<()> {
+        if self.id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "milestone id must not be empty".to_string(),
+            ));
+        }
+        if self.key.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "milestone key must not be empty".to_string(),
+            ));
+        }
+        if self.title.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "milestone title must not be empty".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Transition milestone status while enforcing completion checks on linked items and deliverables.
+    pub fn transition_status(
+        &mut self,
+        next: MilestoneStatus,
+        progress: Option<&MilestoneProgress>,
+        timestamp: i64,
+    ) -> DomainResult<()> {
+        if !self.status.can_transition_to(next) {
+            return Err(DomainError::InvalidStateTransition {
+                entity: format!("milestone:{}", self.key),
+                from: self.status.to_string(),
+                to: next.to_string(),
+            });
+        }
+        if next == MilestoneStatus::Completed {
+            if let Some(p) = progress {
+                let mut reasons = Vec::new();
+                if p.closed_items < p.total_items {
+                    reasons.push(format!(
+                        "{} of {} linked work items remain incomplete",
+                        p.total_items - p.closed_items,
+                        p.total_items
+                    ));
+                }
+                if p.accepted_deliverables < p.total_deliverables {
+                    reasons.push(format!(
+                        "{} of {} linked deliverables lack accepted status",
+                        p.total_deliverables - p.accepted_deliverables,
+                        p.total_deliverables
+                    ));
+                }
+                if p.open_defects > 0 {
+                    reasons.push(format!("{} open defects remain", p.open_defects));
+                }
+                if !reasons.is_empty() {
+                    return Err(DomainError::GateBlocked {
+                        transition: format!("milestone:{}:complete", self.key),
+                        reasons,
+                    });
+                }
+            }
+        }
+        self.status = next;
+        self.updated_at = timestamp;
+        Ok(())
+    }
 }
 
 /// Acceptance status of a deliverable.
@@ -110,17 +178,20 @@ impl DeliverableStatus {
         }
         matches!(
             (self, next),
-            (
-                Self::Pending,
-                Self::InProgress | Self::Submitted | Self::Accepted
-            ) | (
-                Self::InProgress,
-                Self::Submitted | Self::Accepted | Self::Rejected
-            ) | (
-                Self::Submitted,
-                Self::Accepted | Self::Rejected | Self::InProgress
-            ) | (Self::Rejected, Self::InProgress | Self::Submitted)
-                | (Self::Accepted, Self::Rejected)
+            (Self::Pending, Self::InProgress | Self::Submitted)
+                | (
+                    Self::InProgress,
+                    Self::Pending | Self::Submitted | Self::Rejected
+                )
+                | (
+                    Self::Submitted,
+                    Self::Accepted | Self::Rejected | Self::InProgress
+                )
+                | (Self::Rejected, Self::InProgress | Self::Submitted)
+                | (
+                    Self::Accepted,
+                    Self::InProgress | Self::Submitted | Self::Rejected
+                )
         )
     }
 }
@@ -148,11 +219,48 @@ pub struct Deliverable {
 }
 
 impl Deliverable {
+    pub fn validate(&self) -> DomainResult<()> {
+        if self.id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "deliverable id must not be empty".to_string(),
+            ));
+        }
+        if self.key.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "deliverable key must not be empty".to_string(),
+            ));
+        }
+        if self.title.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "deliverable title must not be empty".to_string(),
+            ));
+        }
+        if self.phase_id.trim().is_empty() {
+            return Err(DomainError::Validation(
+                "deliverable phase_id must not be empty".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn transition_status(
         &mut self,
         next: DeliverableStatus,
         evidence_uri: Option<String>,
         evidence_sha256: Option<String>,
+        timestamp: i64,
+    ) -> DomainResult<()> {
+        self.transition_status_checked(next, evidence_uri, evidence_sha256, None, false, timestamp)
+    }
+
+    /// Transition deliverable status with optional rejection rationale and evidence enforcement.
+    pub fn transition_status_checked(
+        &mut self,
+        next: DeliverableStatus,
+        evidence_uri: Option<String>,
+        evidence_sha256: Option<String>,
+        rationale: Option<&str>,
+        require_evidence: bool,
         timestamp: i64,
     ) -> DomainResult<()> {
         if !self.status.can_transition_to(next) {
@@ -162,11 +270,39 @@ impl Deliverable {
                 to: next.to_string(),
             });
         }
-        if let Some(uri) = evidence_uri {
-            self.evidence_uri = Some(uri);
+        if next == DeliverableStatus::Rejected
+            && self.status != DeliverableStatus::Rejected
+            && rationale.is_some_and(|r| r.trim().is_empty())
+        {
+            return Err(DomainError::GateBlocked {
+                transition: format!("deliverable:{}:reject", self.key),
+                reasons: vec!["rejection requires a non-empty rationale".to_string()],
+            });
         }
+        let next_evidence_uri = match evidence_uri {
+            Some(uri) if !uri.trim().is_empty() => Some(uri),
+            Some(_) => None,
+            None => self.evidence_uri.clone(),
+        };
+        if require_evidence
+            && next == DeliverableStatus::Accepted
+            && next_evidence_uri
+                .as_deref()
+                .is_none_or(|u| u.trim().is_empty())
+        {
+            return Err(DomainError::GateBlocked {
+                transition: format!("deliverable:{}:accept", self.key),
+                reasons: vec![
+                    "deliverable gate requires a non-empty evidence URI before acceptance"
+                        .to_string(),
+                ],
+            });
+        }
+        self.evidence_uri = next_evidence_uri;
         if let Some(sha) = evidence_sha256 {
-            self.evidence_sha256 = Some(sha);
+            if !sha.trim().is_empty() {
+                self.evidence_sha256 = Some(sha);
+            }
         }
         self.status = next;
         self.updated_at = timestamp;
@@ -187,7 +323,7 @@ pub struct MilestoneProgress {
     pub ready_to_complete: bool,
 }
 
-/// Compute milestone completion state without storing duplicated progress counters.
+/// Compute milestone completion state excluding canceled work items and rejected deliverables.
 pub fn compute_milestone_progress(
     milestone_id: &str,
     items: &[WorkItem],
@@ -202,13 +338,22 @@ pub fn compute_milestone_progress(
         .filter(|d| d.milestone_id.as_deref() == Some(milestone_id))
         .collect();
 
-    let total_items = linked_items.len();
-    let closed_items = linked_items.iter().filter(|i| i.status.is_closed()).count();
+    let total_items = linked_items
+        .iter()
+        .filter(|i| i.status != WorkItemStatus::Cancelled)
+        .count();
+    let closed_items = linked_items
+        .iter()
+        .filter(|i| i.status == WorkItemStatus::Done)
+        .count();
     let open_defects = linked_items
         .iter()
         .filter(|i| i.kind == WorkItemKind::Defect && !i.status.is_closed())
         .count();
-    let total_deliverables = linked_deliverables.len();
+    let total_deliverables = linked_deliverables
+        .iter()
+        .filter(|d| d.status != DeliverableStatus::Rejected)
+        .count();
     let accepted_deliverables = linked_deliverables
         .iter()
         .filter(|d| d.status == DeliverableStatus::Accepted)

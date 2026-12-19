@@ -1,26 +1,27 @@
 [metadata]
 name = "code"
-description = "Search source code lines with ripgrep (with grep fallback)"
+description = "Search source code lines with ripgrep (preserving file, line, and column via opaque IDs)"
 
 [source]
 command = [
-  { name = "Default", run = "if command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi" },
-  { name = "Hidden", run = "if command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --hidden --glob '!.git' --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi" },
+  { name = "Default", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" code-source default; elif command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi' },
+  { name = "Hidden", run = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; if [ -x "$h" ]; then exec "$h" code-source hidden; elif command -v rg >/dev/null 2>&1; then rg . --no-heading --line-number --column --hidden --glob "!.git" --color=always; else grep -rn -- . 2>/dev/null | head -n 5000; fi' },
 ]
 ansi = true
-output = '{strip_ansi|split:\::0}'
+display = '{split:\t:2}'
+output = '{split:\t:0}'
 
 [preview]
-command = "f='{strip_ansi|split:\\::0}'; if command -v bat >/dev/null 2>&1; then bat -n --color=always --highlight-line '{strip_ansi|split:\\::1}' -- \"$f\"; else nl -ba -- \"$f\" 2>/dev/null | head -n 250; fi"
-offset = '{strip_ansi|split:\::1}'
+command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" code-preview {split:\t:0}'
+offset = '{split:\t:1}'
 
 [ui]
-preview_panel = { header = '{strip_ansi|split:\::..2}' }
+preview_panel = { header = '{strip_ansi|split:\t:2}' }
 
 [keybindings]
 ctrl-e = "actions:edit"
 
 [actions.edit]
-description = "Open matched file in managed or local Neovim"
-command = "f='{strip_ansi|split:\\::0}'; helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- \"$f\"; else exec nvim -- \"$f\"; fi"
+description = "Open matched file at line and column in managed or local Neovim"
+command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" code-edit {split:\t:0}'
 mode = "execute"

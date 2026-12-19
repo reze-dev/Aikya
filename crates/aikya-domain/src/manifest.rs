@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::error::{DomainError, DomainResult};
-use crate::template::{builtin_template, BUILTIN_TEMPLATE_IDS};
+use crate::template::{builtin_template, is_valid_identifier, LifecycleTemplate, BUILTIN_TEMPLATE_IDS};
 use crate::workflow::ToolchainKind;
 
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -219,71 +219,117 @@ impl Manifest {
                 found: self.schema_version,
             });
         }
-        if self.project.id.trim().is_empty() {
+        if self.project.id.trim().is_empty() || self.project.id.contains('\0') {
             return Err(DomainError::InvalidManifest {
                 field: "project.id".to_string(),
-                reason: "must not be empty".to_string(),
+                reason: "project id must not be empty".to_string(),
             });
         }
-        if self.project.slug.trim().is_empty()
-            || !self
-                .project
-                .slug
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
+        if !is_valid_identifier(&self.project.slug) {
             return Err(DomainError::InvalidManifest {
                 field: "project.slug".to_string(),
-                reason: "must contain only ASCII alphanumeric characters, `-`, or `_`".to_string(),
+                reason: "project slug must match `^[a-z0-9][a-z0-9_-]{0,63}$`".to_string(),
             });
         }
         if self.project.name.trim().is_empty() {
             return Err(DomainError::InvalidManifest {
                 field: "project.name".to_string(),
-                reason: "must not be empty".to_string(),
+                reason: "project name must not be empty".to_string(),
             });
         }
-        if !BUILTIN_TEMPLATE_IDS.contains(&self.lifecycle.template.as_str()) {
+        if let Some(ref branch) = self.project.default_branch {
+            if branch.trim().is_empty() || branch.contains('\0') || branch.contains("..") {
+                return Err(DomainError::InvalidManifest {
+                    field: "project.default_branch".to_string(),
+                    reason: "default branch must be a valid branch name".to_string(),
+                });
+            }
+        }
+        if !is_valid_identifier(&self.lifecycle.template) {
+            return Err(DomainError::InvalidManifest {
+                field: "lifecycle.template".to_string(),
+                reason: "template identifier must match `^[a-z0-9][a-z0-9_-]{0,63}$`".to_string(),
+            });
+        }
+        if self.lifecycle.template_version < 1 {
+            return Err(DomainError::InvalidManifest {
+                field: "lifecycle.template_version".to_string(),
+                reason: "template_version must be at least 1".to_string(),
+            });
+        }
+        if BUILTIN_TEMPLATE_IDS.contains(&self.lifecycle.template.as_str())
+            && self.lifecycle.template_version == 1
+        {
+            if let Some(ref initial) = self.lifecycle.initial_phase {
+                let tpl = builtin_template(&self.lifecycle.template)?;
+                if tpl.phase(initial).is_none() {
+                    return Err(DomainError::InvalidManifest {
+                        field: "lifecycle.initial_phase".to_string(),
+                        reason: format!(
+                            "phase `{initial}` does not exist in template `{}`",
+                            self.lifecycle.template
+                        ),
+                    });
+                }
+            }
+        }
+        if self.toolchains.primary == Some(ToolchainKind::Generic) {
+            return Err(DomainError::InvalidManifest {
+                field: "toolchains.primary".to_string(),
+                reason: "unsupported toolchain `generic`; use rust, zig, go, cpp, or python".to_string(),
+            });
+        }
+        for tc in &self.toolchains.enabled {
+            let parsed = ToolchainKind::parse(tc).map_err(|_| DomainError::InvalidManifest {
+                field: "toolchains.enabled".to_string(),
+                reason: format!(
+                    "unsupported toolchain `{tc}`; use rust, zig, go, cpp, or python"
+                ),
+            })?;
+            if parsed == ToolchainKind::Generic {
+                return Err(DomainError::InvalidManifest {
+                    field: "toolchains.enabled".to_string(),
+                    reason: "unsupported toolchain `generic`; use rust, zig, go, cpp, or python".to_string(),
+                });
+            }
+        }
+        if let Some(ref subdir) = self.workspace.notes_subdir {
+            if !subdir.trim().is_empty() {
+                validate_relative_path("workspace.notes_subdir", subdir)?;
+            }
+        }
+        validate_relative_path("export.jsonl_path", &self.export.jsonl_path)?;
+        validate_relative_path("export.docs_dir", &self.export.docs_dir)?;
+        Ok(())
+    }
+
+    /// Validate manifest fields and pinned template compatibility against a loaded template.
+    pub fn validate_with_template(&self, template: &LifecycleTemplate) -> DomainResult<()> {
+        self.validate()?;
+        template.validate()?;
+        if self.lifecycle.template != template.id || self.lifecycle.template_version != template.version {
             return Err(DomainError::InvalidManifest {
                 field: "lifecycle.template".to_string(),
                 reason: format!(
-                    "unknown template `{}`; expected one of {}",
+                    "manifest pins `{}@{}` instead of `{}@{}`",
                     self.lifecycle.template,
-                    BUILTIN_TEMPLATE_IDS.join(", ")
-                ),
-            });
-        }
-        if self.lifecycle.template_version != 1 {
-            return Err(DomainError::InvalidManifest {
-                field: "lifecycle.template_version".to_string(),
-                reason: format!(
-                    "unsupported template_version {}; expected 1",
-                    self.lifecycle.template_version
+                    self.lifecycle.template_version,
+                    template.id,
+                    template.version
                 ),
             });
         }
         if let Some(ref initial) = self.lifecycle.initial_phase {
-            let tpl = builtin_template(&self.lifecycle.template)?;
-            if tpl.phase(initial).is_none() {
+            if template.phase(initial).is_none() {
                 return Err(DomainError::InvalidManifest {
                     field: "lifecycle.initial_phase".to_string(),
                     reason: format!(
                         "phase `{initial}` does not exist in template `{}`",
-                        self.lifecycle.template
+                        template.id
                     ),
                 });
             }
         }
-        for tc in &self.toolchains.enabled {
-            ToolchainKind::parse(tc).map_err(|_| DomainError::InvalidManifest {
-                field: "toolchains.enabled".to_string(),
-                reason: format!(
-                    "unsupported toolchain `{tc}`; only declarative toolchain ids are allowed"
-                ),
-            })?;
-        }
-        validate_relative_path("export.jsonl_path", &self.export.jsonl_path)?;
-        validate_relative_path("export.docs_dir", &self.export.docs_dir)?;
         Ok(())
     }
 
@@ -300,13 +346,17 @@ fn validate_relative_path(field: &str, value: &str) -> DomainResult<()> {
     if value.trim().is_empty() {
         return Err(DomainError::InvalidManifest {
             field: field.to_string(),
-            reason: "must not be empty".to_string(),
+            reason: "path must not be empty".to_string(),
         });
     }
-    if value.contains('\0') || value.starts_with('/') || value.split('/').any(|seg| seg == "..") {
+    if value.contains('\0')
+        || value.starts_with('/')
+        || value.starts_with('\\')
+        || value.split(['/', '\\']).any(|seg| seg == "..")
+    {
         return Err(DomainError::InvalidManifest {
             field: field.to_string(),
-            reason: "must be a safe project-relative path without `..` or NUL".to_string(),
+            reason: "path must be relative and must not contain `..` or NUL".to_string(),
         });
     }
     Ok(())

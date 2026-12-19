@@ -28,7 +28,7 @@ echo
 if command -v fzf >/dev/null 2>&1; then
   echo "  (press Enter to open the project sessionizer, Esc to close)"
   read -r -t 0.001 _ 2>/dev/null || true
-  choice="$(printf 'Open sessionizer\nClose\n' | fzf --reverse --height=40% --prompt='dashboard ❯ ')" || exit 0
+  choice="$(printf 'Open sessionizer\nClose\n' | SHELL=/bin/sh fzf --reverse --height=40% --prompt='dashboard ❯ ')" || exit 0
   [[ "$choice" == "Open sessionizer" ]] && exec "$CONF/scripts/sessionizer"
 else
   echo "  (press Enter to close)"

@@ -12,4 +12,4 @@ CONF="${TMUX_CONF:-$HOME/.config/tmux}"
   echo
   echo "prefix-table bindings (with descriptions where present):"
   tmux list-keys -T prefix 2>/dev/null | sed 's/^/  /'
-} | fzf --reverse --height=100% --prompt='keys ❯ ' --preview-window=hidden || true
+} | SHELL=/bin/sh fzf --reverse --height=100% --prompt='keys ❯ ' --preview-window=hidden || true

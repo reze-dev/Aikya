@@ -17,6 +17,7 @@ fi
 have() { command -v "$1" >/dev/null 2>&1; }
 
 LIST_ONLY=0
+LAUNCH_KEY=""
 PATH_DIR=""
 
 while (($# > 0)); do
@@ -24,6 +25,10 @@ while (($# > 0)); do
     --list)
       LIST_ONLY=1
       shift
+      ;;
+    --launch)
+      LAUNCH_KEY="${2:?missing app key}"
+      shift 2
       ;;
     -h|--help)
       cat <<'EOF'
@@ -55,6 +60,104 @@ if [[ -z "$PATH_DIR" ]]; then
   fi
 fi
 [[ -d "$PATH_DIR" ]] || PATH_DIR="$PWD"
+
+run_app_target() {
+  local target_key="$1" target_dir="$2"
+  cd -- "$target_dir" 2>/dev/null || true
+
+  case "$target_key" in
+    k9s)
+      local cli="" ctx="${AIKYA_K8S_CONTEXT:-none}" ns="${AIKYA_K8S_NAMESPACE:-}"
+      if have kubectl; then cli=kubectl; elif have oc; then cli=oc; fi
+      if [[ -n "$cli" ]]; then
+        [[ "$ctx" == "none" ]] && ctx="$("$cli" config current-context 2>/dev/null || echo none)"
+        if [[ -z "$ns" && "$cli" == "oc" ]]; then
+          ns="$(oc project -q 2>/dev/null || true)"
+        fi
+        if [[ -z "$ns" ]]; then
+          if [[ "$ctx" != "none" ]]; then
+            ns="$("$cli" config view --context "$ctx" --minify --output 'jsonpath={..namespace}' 2>/dev/null || true)"
+          else
+            ns="$("$cli" config view --minify --output 'jsonpath={..namespace}' 2>/dev/null || true)"
+          fi
+        fi
+      fi
+      [[ -n "$ns" ]] || ns="default"
+      printf 'Active Kubernetes Context:   %s\nActive Kubernetes Namespace: %s\nLaunch Mode:                 k9s --readonly\n' "$ctx" "$ns"
+      printf 'Press Enter to open k9s --readonly (Ctrl-C to cancel)... '
+      read -r _ || true
+      if [[ -n "$ctx" && "$ctx" != "none" ]]; then
+        exec k9s --readonly --context "$ctx" -n "$ns"
+      fi
+      exec k9s --readonly -n "$ns"
+      ;;
+    lazydocker)
+      if have podman; then
+        local rl conn
+        rl="$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null || echo unknown)"
+        conn="$(podman system connection list --format '{{.Name}}{{if .Default}}*{{end}}' 2>/dev/null | tr '\n' ' ' || true)"
+        printf 'Active Container Runtime: podman (rootless=%s)  Connections: %s\n' "$rl" "${conn:-local}"
+      elif have docker; then
+        printf 'Active Container Runtime: docker (%s)\n' "$(docker context show 2>/dev/null || echo default)"
+      fi
+      printf 'Press Enter to open lazydocker (Ctrl-C to cancel)... '
+      read -r _ || true
+      exec lazydocker
+      ;;
+    ssh-window)
+      printf 'SSH Policy: Plain remote SSH window (never injects local Fish/Neovim configs)\n'
+      if [[ -x "$CONF/ssh-window" ]]; then
+        exec bash "$CONF/ssh-window"
+      fi
+      local dest=""
+      read -r -p 'SSH destination: ' dest || exit 1
+      if [[ -z "$dest" || "$dest" == -* || "$dest" == +* || "$dest" == *[[:space:]]* || ! "$dest" =~ ^[A-Za-z0-9_][A-Za-z0-9._@:/-]*$ ]]; then
+        echo "ssh-window: invalid target" >&2; exit 1
+      fi
+      exec ssh -- "$dest"
+      ;;
+    harlequin)
+      printf 'Harlequin SQL IDE (defaulting to --read-only)\n'
+      exec harlequin --read-only
+      ;;
+    gping) exec gping 1.1.1.1 ;;
+    trip) exec trip 1.1.1.1 ;;
+    just-list)
+      just --list 2>&1 || true
+      printf '\nPress Enter to close... '
+      read -r _ || true
+      ;;
+    fastfetch)
+      fastfetch
+      printf '\nPress Enter to close... '
+      read -r _ || true
+      ;;
+    dust)
+      dust -d 2
+      printf '\nPress Enter to close... '
+      read -r _ || true
+      ;;
+    tldr)
+      local page=""
+      read -r -p 'tldr page: ' page || exit 0
+      [[ -n "$page" ]] && tldr -- "$page" | ${PAGER:-less -R}
+      ;;
+    opencode|agy|codex)
+      if [[ -x "$CONF/scripts/ai-launch" ]]; then
+        exec "$CONF/scripts/ai-launch" "$target_key" --dir "$target_dir"
+      fi
+      exec "$target_key"
+      ;;
+    *)
+      exec "$target_key"
+      ;;
+  esac
+}
+
+if [[ -n "$LAUNCH_KEY" ]]; then
+  run_app_target "$LAUNCH_KEY" "$PATH_DIR"
+  exit 0
+fi
 
 # key|name|category|bin|description
 APPS=(
@@ -111,126 +214,21 @@ fi
 
 have fzf || { echo "app-launcher: fzf not installed (use --list)" >&2; exit 0; }
 
-sel="$(printf '%s\n' "${rows[@]}" | fzf --reverse --height=100% --prompt='apps ❯ ' \
+sel="$(printf '%s\n' "${rows[@]}" | SHELL=/bin/sh fzf --reverse --height=100% --prompt='apps ❯ ' \
         --delimiter=$'\t' --with-nth=1 --ansi)" || exit 0
 key="$(printf '%s' "$sel" | cut -f2)"
 [[ -n "$key" ]] || exit 0
 
-build_launch_cmd() {
-  local target_key="$1"
-  local dir_q conf_q
-  dir_q="$(printf '%q' "$PATH_DIR")"
-  conf_q="$(printf '%q' "$CONF")"
-
-  case "$target_key" in
-    k9s)
-      cat <<EOF
-cd -- $dir_q
-cli=""
-if command -v kubectl >/dev/null 2>&1; then cli=kubectl; elif command -v oc >/dev/null 2>&1; then cli=oc; fi
-ctx="none"; ns=""
-if [ -n "\$cli" ]; then
-  ctx="\$("\$cli" config current-context 2>/dev/null || echo none)"
-  ns="\$("\$cli" config view --minify --output 'jsonpath={..namespace}' 2>/dev/null || true)"
+self_path="${BASH_SOURCE[0]}"
+if [[ ! -x "$self_path" ]]; then
+  self_path="$CONF/scripts/app-launcher"
 fi
-printf 'Active Kubernetes Context:   %s\nActive Kubernetes Namespace: %s\nLaunch Mode:                 k9s --readonly\n' "\$ctx" "\${ns:-default}"
-printf 'Press Enter to open k9s --readonly (Ctrl-C to cancel)... '
-read -r _
-exec k9s --readonly
-EOF
-      ;;
-    lazydocker)
-      cat <<EOF
-cd -- $dir_q
-if command -v podman >/dev/null 2>&1; then
-  rl="\$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null || echo unknown)"
-  conn="\$(podman system connection list --format '{{.Name}}{{if .Default}}*{{end}}' 2>/dev/null | tr '\n' ' ' || true)"
-  printf 'Active Container Runtime: podman (rootless=%s)  Connections: %s\n' "\$rl" "\${conn:-local}"
-elif command -v docker >/dev/null 2>&1; then
-  printf 'Active Container Runtime: docker (%s)\n' "\$(docker context show 2>/dev/null || echo default)"
-fi
-printf 'Press Enter to open lazydocker (Ctrl-C to cancel)... '
-read -r _
-exec lazydocker
-EOF
-      ;;
-    ssh-window)
-      cat <<EOF
-printf 'SSH Policy: Plain remote SSH window (never injects local Fish/Neovim configs)\n'
-if [ -x $conf_q/ssh-window ]; then
-  exec bash $conf_q/ssh-window
-else
-  read -r -p 'SSH destination: ' dest || exit 1
-  if [[ -z "\$dest" || "\$dest" == -* || "\$dest" == +* || "\$dest" == *[[:space:]]* || ! "\$dest" =~ ^[A-Za-z0-9_][A-Za-z0-9._@:/-]*\$ ]]; then
-    echo "ssh-window: invalid target" >&2; exit 1
-  fi
-  exec ssh -- "\$dest"
-fi
-EOF
-      ;;
-    harlequin)
-      cat <<EOF
-cd -- $dir_q
-printf 'Harlequin SQL IDE (defaulting to --read-only)\n'
-exec harlequin --read-only
-EOF
-      ;;
-    gping)
-      printf 'cd -- %s && exec gping 1.1.1.1\n' "$dir_q"
-      ;;
-    trip)
-      printf 'cd -- %s && exec trip 1.1.1.1\n' "$dir_q"
-      ;;
-    just-list)
-      cat <<EOF
-cd -- $dir_q
-just --list 2>&1 || true
-printf '\nPress Enter to close... '
-read -r _
-EOF
-      ;;
-    fastfetch)
-      cat <<EOF
-cd -- $dir_q
-fastfetch
-printf '\nPress Enter to close... '
-read -r _
-EOF
-      ;;
-    dust)
-      cat <<EOF
-cd -- $dir_q
-dust -d 2
-printf '\nPress Enter to close... '
-read -r _
-EOF
-      ;;
-    tldr)
-      cat <<EOF
-cd -- $dir_q
-read -r -p 'tldr page: ' page || exit 0
-[ -n "\$page" ] && tldr -- "\$page" | \${PAGER:-less -R}
-EOF
-      ;;
-    opencode|agy|codex)
-      cat <<EOF
-if [ -x $conf_q/scripts/ai-launch ]; then
-  exec $conf_q/scripts/ai-launch $(printf '%q' "$target_key") --dir $dir_q
-else
-  cd -- $dir_q && exec $(printf '%q' "$target_key")
-fi
-EOF
-      ;;
-    *)
-      printf 'cd -- %s && exec %s\n' "$dir_q" "$(printf '%q' "$target_key")"
-      ;;
-  esac
-}
-
-launch_script="$(build_launch_cmd "$key")"
 
 if [[ -n "${TMUX:-}" ]] && have tmux; then
-  tmux display-popup -E -w 85% -h 85% -d "$PATH_DIR" "bash -c $(printf '%q' "$launch_script")"
+  dir_q="$(printf '%q' "$PATH_DIR")"
+  key_q="$(printf '%q' "$key")"
+  self_q="$(printf '%q' "$self_path")"
+  tmux display-popup -E -w 85% -h 85% -d "$PATH_DIR" "TMUX_CONF=$(printf '%q' "$CONF") $self_q --launch $key_q $dir_q"
 else
-  exec bash -c "$launch_script"
+  run_app_target "$key" "$PATH_DIR"
 fi

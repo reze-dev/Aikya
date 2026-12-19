@@ -65,16 +65,15 @@ session_path_is() {
 # path match. A same-cwd session with a different name is not our project
 # session and must never be attached or given an editor.
 find_session_by_path() {
-  local want="$1" expected name path
+  local want="$1" expected name
   expected="$(session_name_for "$want")"
-  while IFS=$'\t' read -r name path; do
-    [[ -n "$name" && -n "$path" ]] || continue
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
     [[ "$name" == "$expected" ]] || continue
-    [[ -d "$path" ]] || continue
-    [[ "$(realpath -e -- "$path" 2>/dev/null || true)" == "$want" ]] || continue
+    session_path_is "$name" "$want" || continue
     printf '%s\n' "$name"
     return 0
-  done < <(tmux list-sessions -F '#{session_name}	#{session_path}' 2>/dev/null || true)
+  done < <(tmux list-sessions -F '#{session_name}' 2>/dev/null || true)
   return 1
 }
 
@@ -191,8 +190,8 @@ preview() {
 
 pick_sessions() {
   command -v fzf >/dev/null 2>&1 || die "fzf is required for interactive session picking"
-  tmux list-sessions -F '#{session_name}	#{session_path}' 2>/dev/null \
-    | fzf --delimiter='\t' --with-nth=1 --reverse --height=100% \
+  tmux list-sessions -F '#{session_name}'$'\t''#{session_path}' 2>/dev/null \
+    | SHELL=/bin/sh fzf --delimiter='\t' --with-nth=1 --reverse --height=100% \
           --prompt='session ❯ ' --preview-window=up:50% \
           --preview='tmux list-windows -t ={1} -F "#{window_index}  #{window_name}"' \
     | cut -f1
@@ -258,9 +257,16 @@ open_path() {
 # an existing project with this exact canonical path; otherwise reuse/create a
 # shell-only runway rooted at HOME. Never starts an editor.
 startup_target() {
-  local path="${1:-$PWD}" name
+  local path="${1:-$PWD}" name top
   [[ -d "$path" ]] || path="$PWD"
   path="$(realpath -e -- "$path" 2>/dev/null || printf '%s\n' "$path")"
+  # D-01: resolve subdirectories inside a Git worktree to the worktree root.
+  if command -v git >/dev/null 2>&1; then
+    top="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$top" && -d "$top" ]]; then
+      path="$(realpath -e -- "$top" 2>/dev/null || printf '%s\n' "$top")"
+    fi
+  fi
   if name="$(find_session_by_path "$path")"; then
     printf '%s\n' "$name"
     return 0
@@ -304,7 +310,7 @@ main() {
     --recent)
       cache_is_fresh || build_cache
       command -v fzf >/dev/null 2>&1 || die "fzf is required for interactive picking"
-      local p; p="$(tac "$CACHE" | fzf --reverse --height=100% --prompt='recent ❯ ' \
+      local p; p="$(tac "$CACHE" | SHELL=/bin/sh fzf --reverse --height=100% --prompt='recent ❯ ' \
         --with-shell='bash -c' --preview="$(declare -f preview); preview {}")" || exit 0
       [[ -n "$p" ]] && open_path "$p"
       ;;
