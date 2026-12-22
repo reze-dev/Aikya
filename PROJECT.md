@@ -2,15 +2,18 @@
 
 ## Overview & Scope
 
-**AIKYA** is the unified, single-source-of-truth terminal development and operations environment on Fedora Linux 45 (COSMIC) with RHEL 9/10 SSH portability (`tmux 3.2a+`). It integrates native CLI tools over regular files, Unix domain sockets, MessagePack RPC, tmux hooks, and `SIGUSR1` without background daemons, databases, message brokers, or symlink managers.
+**AIKYA** is a zero-daemon, terminal-native project lifecycle and developer workspace platform built on **NixOS** (reusable Nix Flake + Home Manager module + NVF parity), with `bin/sync` coexistence for **Fedora** and non-Nix Linux plus **RHEL 9/10** SSH portability (`tmux 3.2a+`). It combines a synchronous Rust CLI (`aikya`) and embedded per-project SQLite state (`.aikya.db`, WAL mode, `PRAGMA foreign_keys = ON`) with native CLI tools over Unix domain sockets, MessagePack RPC, Tmux hooks, and `SIGUSR1` — without background daemons or message brokers.
 
-- **Deployment:** Regular-file atomic installation via `python3 bin/sync` (`--dry-run` default, `--apply`, `--rollback`) driven by modular `sync.d/*.json` manifests.
-- **Contracts & Architecture:** Formalized in [docs/contracts.md](docs/contracts.md), [GLOSSARY.md](GLOSSARY.md), and [docs/adr/](docs/adr/).
+- **Primary deployment (NixOS):** Reusable flake (`flake.nix`) exporting `packages`, `apps`, `homeModules` / `homeManagerModules`, `nixosModules`, `nvfModules`, `overlays`, `devShells`, `templates`, and `checks`.
+- **Secondary deployment (Fedora / non-Nix):** Regular-file atomic installation via `python3 bin/sync` (`--dry-run` default, `--apply`, `--rollback`) driven by modular `sync.d/*.json` manifests (`ADR-0006`).
+- **Contracts & Architecture:** Formalized in [docs/architecture/](docs/architecture/domain-model.md), [docs/contracts.md](docs/contracts.md), [GLOSSARY.md](GLOSSARY.md), and [docs/adr/](docs/adr/).
 
 ## Managed Core Stack
 
 | Layer | Source (`Aikya/`) | Target (`$HOME` / `~/.config`) | Responsibility |
 |---|---|---|---|
+| **Rust CLI (`aikya`)** | `crates/`, `templates/` | `packages.default` / `aikya` | Synchronous zero-daemon control plane: configurable lifecycle engine, work items, milestones, approvals, audit log (`.aikya.toml` + `.aikya.db`), 5 toolchain adapters (`cargo`, `zig`, `go`, `xmake`, `uv`), worktree/Tmux/Neovim routing, `doctor`, and `dashboard`. |
+| **Nix Flake & NVF** | `flake.nix`, `nix/` | Home Manager / NixOS module | Host-agnostic flake packaging `aikya`, shell completions, companion CLI tools, Nix-bundled Tmux plugins, and NVF parity (`nix/nvf/`). |
 | **Kitty** | `kitty/` | `~/.config/kitty/` | Terminal rendering, desktop clipboard, `SIGUSR1` live theme reload (`allow_remote_control no`), `kitty-shell` attach/runway entry, standalone Fish OS window (`Ctrl-Shift-F10`), project picker tab (`Ctrl-Shift-F12`). |
 | **Tmux** | `tmux/` | `~/.config/tmux/` | Exclusive multiplexer: canonical session & worktree identity (`sessionizer`, `git-branch`), event-driven statusline, popups, layouts (`workspace`), `ssh-window`, `resurrect`/`continuum`, RHEL 9/10 `3.2a+` compatibility. |
 | **Fish** | `fish/` | `~/.config/fish/` | Primary interactive shell (`4.x`), XDG/PATH ordering, `dev`/`palette`/`obsidian`/`spf` wrappers, `tv`/`fzf`/`zoxide` hooks, and modular `conf.d/aikya-*.fish` drop-ins. |

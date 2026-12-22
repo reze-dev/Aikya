@@ -1,10 +1,37 @@
-# AIKYA
+<p align="center">
+  <img src="docs/assets/aikya-logo.jpg" alt="AIKYA logo" width="160" />
+</p>
 
-One unified terminal setup on Fedora (COSMIC) connecting **Kitty**, **Tmux**, **Fish**, **Neovim**, **Television (`tv`)**, **Fzf**, **Zoxide**, **Superfile**, **Git (`delta` + `difft`)**, **Obsidian + `glow`**, and **Starship** under one Rosé Pine theme (dark and light).
+<h1 align="center">AIKYA</h1>
+
+<p align="center">
+  <strong>Zero-daemon, terminal-native project lifecycle and developer workspace platform.</strong><br />
+  Built around a synchronous Rust CLI (<code>aikya</code>), embedded SQLite state, Tmux popups, and a reusable Nix Flake — with full <code>bin/sync</code> support for Fedora and non-Nix Linux.
+</p>
+
+AIKYA unifies project lifecycle tracking (requirements, milestones, issues, tasks, approvals, and audit history) with **Kitty**, **Tmux**, **Fish**, **Neovim / NVF**, **Television (`tv`)**, **Fzf**, **Zoxide**, **Superfile**, **Git (`delta` + `difft`)**, **Obsidian + `glow`**, and **Starship** under one Rosé Pine theme (dark and light).
 
 ---
 
 ## 1. Deploy or Roll Back
+
+### Primary: NixOS Flake + Home Manager (as a NixOS Module)
+
+Add AIKYA to your system `flake.nix` inputs (with `nixpkgs`, `home-manager`, and `nvf` follows), import `inputs.aikya.homeModules.default` in your user Home Manager module, and enable `programs.aikya`:
+
+```nix
+programs.aikya = {
+  enable = true;
+  profile = "full"; # installs aikya, tmux (+ plugins), tv, spf, delta, difft, glow, tldr, fd, rg, eza, jq, btop, kubectl, helm, k9s
+  workspace.projectRoots = [ "~/Projects" ];
+};
+```
+
+If your host flake already manages Neovim (`nvf`), Git, Kitty, Bat, Starship, or language toolchains, disable just those submodules (`editor.enable = false`, `git.enable = false`, `terminal.kitty.enable = false`, `theme.bat.enable = false`, `theme.starship.enable = false`, `toolchains.*.enable = false`). Companion CLI tools (`fd`, `ripgrep`, `eza`, `jq`, `delta`, `difftastic`, `tealdeer`) still install cleanly.
+
+Roll back NixOS activations anytime with `sudo nixos-rebuild switch --rollback`.
+
+### Secondary: Fedora & Non-Nix Linux (`bin/sync`)
 
 Nothing changes in `~/.config/` until you run `--apply`. Every deploy makes an automatic backup first.
 
