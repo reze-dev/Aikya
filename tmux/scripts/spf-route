@@ -27,7 +27,8 @@ elif [[ -n "$pane" ]]; then
   [[ -n "$resolved" && -d "$resolved" ]] && cwd="$resolved"
 fi
 
-command -v spf >/dev/null 2>&1 || die "superfile (spf) is not installed"
+SPF_BIN="$(command -v spf || command -v superfile || true)"
+[[ -n "$SPF_BIN" ]] || die "superfile (spf) is not installed"
 [[ -x "$CONF/scripts/spf-editor" ]] || die "spf-editor helper is missing or not executable"
 
 # Scoped to this child only: the caller's environment is unchanged.
@@ -39,4 +40,4 @@ fi
 export SUPERFILE_ORIGIN_PANE="$pane"
 export PATH="$CONF/scripts:${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
-exec spf "$cwd"
+exec "$SPF_BIN" "$cwd"

@@ -26,7 +26,11 @@ if have wl-copy; then pass "wl-copy (Wayland)"; elif have xsel; then pass "xsel 
 
 echo "optional TUIs"
 for t in btop spf k9s glow bat eza zoxide tv fastfetch dust lazydocker; do
-  have "$t" && pass "$t" || true
+  if [[ "$t" == "spf" ]]; then
+    if have spf; then pass "spf"; elif have superfile; then pass "superfile (spf)"; fi
+  else
+    have "$t" && pass "$t" || true
+  fi
 done
 
 echo "plugins"

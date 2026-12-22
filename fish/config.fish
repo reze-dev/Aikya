@@ -191,14 +191,20 @@ if status is-interactive
     # Limitation: Superfile exposes one global lastdir file, so two concurrent
     # instances share it. We only act when that file changed during this launch
     # (mtime scoping), which avoids acting on stale data from an earlier run.
-    if command -q spf
+    set -l __aikya_spf_bin (command -v spf 2>/dev/null; or command -v superfile 2>/dev/null)
+    if test -n "$__aikya_spf_bin"
         function spf --description 'Superfile with safe directory synchronization'
-            set -l lastdir_file (command spf path-list --lastdir-file 2>/dev/null)
+            set -l spf_bin (command -v spf 2>/dev/null; or command -v superfile 2>/dev/null)
+            if test -z "$spf_bin"
+                echo "spf: superfile is not installed" >&2
+                return 127
+            end
+            set -l lastdir_file (command "$spf_bin" path-list --lastdir-file 2>/dev/null)
             set -l before ''
             if test -n "$lastdir_file"; and test -f "$lastdir_file"
                 set before (command stat -c %Y -- "$lastdir_file" 2>/dev/null)
             end
-            command spf $argv
+            command "$spf_bin" $argv
             set -l result $status
             if test -n "$lastdir_file"; and test -f "$lastdir_file"
                 set -l after (command stat -c %Y -- "$lastdir_file" 2>/dev/null)

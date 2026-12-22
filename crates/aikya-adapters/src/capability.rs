@@ -66,7 +66,7 @@ impl<'a> CapabilityDetector<'a> {
     }
 
     pub fn probe_one(&self, spec: &ProbeSpec) -> ToolCapability {
-        let resolved = find_in_path(spec.binary);
+        let resolved = resolve_probe_binary(spec.binary);
         let Some(path) = resolved else {
             return ToolCapability {
                 name: spec.binary.to_string(),
@@ -104,6 +104,32 @@ impl<'a> CapabilityDetector<'a> {
     }
 }
 
+/// Resolve a probe binary in `PATH`, checking known distribution aliases.
+fn resolve_probe_binary(binary: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    resolve_probe_binary_in_dirs(binary, &dirs)
+}
+
+fn resolve_probe_binary_in_dirs(binary: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(p) = find_in_dirs(binary, dirs) {
+        return Some(p);
+    }
+    for alias in probe_aliases(binary) {
+        if let Some(p) = find_in_dirs(alias, dirs) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn probe_aliases(binary: &str) -> &'static [&'static str] {
+    match binary {
+        "spf" => &["superfile"],
+        _ => &[],
+    }
+}
+
 /// Find an executable file in `PATH` without spawning a shell.
 pub fn find_in_path(binary: &str) -> Option<PathBuf> {
     if binary.contains('/') || binary.contains('\0') {
@@ -111,7 +137,16 @@ pub fn find_in_path(binary: &str) -> Option<PathBuf> {
         return is_executable_file(p).then(|| p.to_path_buf());
     }
     let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    find_in_dirs(binary, &dirs)
+}
+
+fn find_in_dirs(binary: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if binary.contains('/') || binary.contains('\0') {
+        let p = Path::new(binary);
+        return is_executable_file(p).then(|| p.to_path_buf());
+    }
+    for dir in dirs {
         let candidate = dir.join(binary);
         if is_executable_file(&candidate) {
             return Some(candidate);
@@ -135,5 +170,39 @@ fn is_executable_file(path: &Path) -> bool {
     #[cfg(not(unix))]
     {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spf_probe_falls_back_to_superfile_when_spf_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let superfile_path = dir.path().join("superfile");
+        std::fs::write(&superfile_path, "#!/bin/sh\necho 'superfile version v1.6.0'\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&superfile_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&superfile_path, perms).unwrap();
+        }
+        let found = resolve_probe_binary_in_dirs("spf", &[dir.path().to_path_buf()]);
+        assert_eq!(found, Some(superfile_path));
+
+        // Prefer `spf` when both binaries are present.
+        let spf_path = dir.path().join("spf");
+        std::fs::write(&spf_path, "#!/bin/sh\necho 'spf'\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&spf_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&spf_path, perms).unwrap();
+        }
+        let preferred = resolve_probe_binary_in_dirs("spf", &[dir.path().to_path_buf()]);
+        assert_eq!(preferred, Some(spf_path));
     }
 }

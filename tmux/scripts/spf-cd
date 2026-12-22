@@ -13,8 +13,9 @@ set -euo pipefail
 
 file="${1:-}"
 if [[ -z "$file" ]]; then
-  command -v spf >/dev/null 2>&1 || exit 0
-  file="$(spf path-list --lastdir-file 2>/dev/null || true)"
+  SPF_BIN="$(command -v spf || command -v superfile || true)"
+  [[ -n "$SPF_BIN" ]] || exit 0
+  file="$("$SPF_BIN" path-list --lastdir-file 2>/dev/null || true)"
 fi
 
 [[ -n "$file" && "$file" == /* && -f "$file" && ! -L "$file" ]] || exit 0
