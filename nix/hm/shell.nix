@@ -59,6 +59,8 @@ let
   '');
 
   btopEffective = cfg.theme.btop.enable || cfg.platform.btop.enable;
+  tealdeerEffective = cfg.tools.tealdeer.enable || cfg.discovery.television.enable;
+  difftasticEffective = cfg.git.enable || cfg.git.difftastic.enable;
 
   toolchainPackages =
     (lib.optionals cfg.toolchains.rust.enable (with pkgs; [ rustc cargo rustfmt clippy ]))
@@ -132,8 +134,10 @@ in
       ++ (lib.optional cfg.theme.bat.enable pkgs.bat)
       ++ (lib.optional btopEffective pkgs.btop)
       ++ (lib.optional cfg.theme.glow.enable pkgs.glow)
-      ++ (lib.optional (cfg.profile != "minimal" || cfg.discovery.television.enable) pkgs.tealdeer)
-      ++ (lib.optional cfg.git.enable pkgs.difftastic)
+      ++ (lib.optional tealdeerEffective pkgs.tealdeer)
+      ++ (lib.optional difftasticEffective pkgs.difftastic)
+      ++ (lib.optional (!cfg.git.enable && cfg.git.delta.enable) pkgs.delta)
+      ++ (lib.optionals cfg.tools.core.enable (with pkgs; [ fd ripgrep eza jq ]))
       ++ toolchainPackages
       ++ platformPackages
       ++ keybindingHelperPkg
@@ -219,7 +223,7 @@ in
       })
 
       # Tealdeer config
-      (lib.mkIf (cfg.profile != "minimal" || cfg.discovery.television.enable) {
+      (lib.mkIf tealdeerEffective {
         "tealdeer/config.toml".source = "${src}/tealdeer/config.toml";
       })
 

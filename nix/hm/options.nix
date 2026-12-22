@@ -238,7 +238,27 @@ in
       delta.enable = mkOption {
         type = types.bool;
         default = false;
-        description = "Enable git-delta pager integration.";
+        description = "Install delta and enable git-delta integration when git.enable is true.";
+      };
+
+      difftastic.enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Install difftastic (difft) even when programs.aikya.git.enable is false.";
+      };
+    };
+
+    tools = {
+      core.enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Install core companion CLI tools (fd, ripgrep, eza, jq).";
+      };
+
+      tealdeer.enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Install tealdeer (tldr) and its config independently of profile or git settings.";
       };
     };
 

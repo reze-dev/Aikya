@@ -16,6 +16,12 @@ in
       editor.enable = lib.mkDefault isDev;
       git.enable = lib.mkDefault isDev;
       git.delta.enable = lib.mkDefault isDev;
+      git.difftastic.enable = lib.mkDefault isDev;
+
+      tools = {
+        core.enable = lib.mkDefault true;
+        tealdeer.enable = lib.mkDefault (p != "minimal");
+      };
 
       discovery.fzf.enable = lib.mkDefault (isDev || isPlatform);
       discovery.zoxide.enable = lib.mkDefault isDev;

@@ -80,6 +80,23 @@ let
     }
   ];
 
+  # Host-owned git/editor/kitty coexistence verification (tools still install)
+  hmDecoupledTools = mkHmEval [
+    {
+      programs.aikya = {
+        enable = true;
+        profile = "full";
+        shell.fish.package = customFish;
+        editor.enable = false;
+        git.enable = false;
+        terminal.kitty.enable = false;
+        theme.bat.enable = false;
+        theme.starship.enable = false;
+        workspace.projectRoots = [ "~/Projects" ];
+      };
+    }
+  ];
+
   nixosEval = nixosSystem {
     inherit system;
     modules = [
@@ -133,6 +150,9 @@ let
       collidingFullTargets = builtins.filter (t: builtins.elem t fullXdgFiles) forbiddenActiveThemeTargets;
 
       nixosUserCfg = nixosEval.config.home-manager.users.engineer.programs.aikya;
+      decoupledCfg = hmDecoupledTools.config;
+      decoupledPkgs = pkgNames decoupledCfg;
+      hasPkg = name: pkgsList: builtins.any (p: p == name || lib.hasPrefix "${name}-" p) pkgsList;
     in
     assert builtins.attrNames disabledCfg.xdg.configFile == builtins.attrNames baselineCfg.xdg.configFile;
     assert builtins.attrNames disabledCfg.home.file == builtins.attrNames baselineCfg.home.file;
@@ -156,6 +176,14 @@ let
       fullCfg.programs.kitty.keybindings."kitty_mod+f10" or ""
     ) == "launch --type=os-window ${builtins.unsafeDiscardStringContext "${customFish}/bin/fish"}";
     assert nixosUserCfg.enable && nixosUserCfg.profile == "dev";
+    assert !decoupledCfg.programs.git.enable && !decoupledCfg.programs.delta.enable;
+    assert hasPkg "fd" decoupledPkgs;
+    assert hasPkg "ripgrep" decoupledPkgs;
+    assert hasPkg "eza" decoupledPkgs;
+    assert hasPkg "jq" decoupledPkgs;
+    assert hasPkg "delta" decoupledPkgs;
+    assert hasPkg "difftastic" decoupledPkgs;
+    assert hasPkg "tealdeer" decoupledPkgs;
     {
       minimalTmuxConf = minCfg.xdg.configFile."tmux/tmux.conf".text;
       fullKittyConf = fullCfg.xdg.configFile."kitty/kitty.conf".text;
