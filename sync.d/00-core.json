@@ -274,21 +274,6 @@
       "mode": "0644"
     },
     {
-      "source": "nvim/assets/dashboard-panel.png",
-      "target": ".config/nvim/assets/dashboard-panel.png",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/assets/dashboard-reference.png",
-      "target": ".config/nvim/assets/dashboard-reference.png",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/assets/makima.png",
-      "target": ".config/nvim/assets/makima.png",
-      "mode": "0644"
-    },
-    {
       "source": "nvim/lua/core/autocmds.lua",
       "target": ".config/nvim/lua/core/autocmds.lua",
       "mode": "0644"
@@ -301,96 +286,6 @@
     {
       "source": "nvim/lua/core/dashboard.lua",
       "target": ".config/nvim/lua/core/dashboard.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/banner.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/banner.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h14.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h14.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h17.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h17.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h21.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h21.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h25.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h25.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h27.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h27.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h30.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h30.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h36.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h36.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h40.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h40.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h44.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h44.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h46.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h46.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h48.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h48.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h52.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h52.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h60.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h60.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h68.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h68.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/h80.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/h80.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_art/init.lua",
-      "target": ".config/nvim/lua/core/dashboard_art/init.lua",
-      "mode": "0644"
-    },
-    {
-      "source": "nvim/lua/core/dashboard_image.lua",
-      "target": ".config/nvim/lua/core/dashboard_image.lua",
       "mode": "0644"
     },
     {
