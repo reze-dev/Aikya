@@ -31,6 +31,16 @@ If your host flake already manages Neovim (`nvf`), Git, Kitty, Bat, Starship, or
 
 Roll back NixOS activations anytime with `sudo nixos-rebuild switch --rollback`.
 
+### Try Without Installing (`nix run`)
+
+```sh
+nix run github:reze-dev/Aikya -- doctor
+```
+
+### Standalone Home Manager
+
+Import `inputs.aikya.homeManagerModules.default` (or `homeModules.default`) into your `homeManagerConfiguration` modules list, then set `programs.aikya.enable = true;` and choose `profile = "minimal" | "dev" | "platform" | "full"`.
+
 ### Secondary: Fedora & Non-Nix Linux (`bin/sync`)
 
 Nothing changes in `~/.config/` until you run `--apply`. Every deploy makes an automatic backup first.
