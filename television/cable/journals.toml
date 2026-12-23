@@ -78,6 +78,7 @@ ctrl-j = "actions:lazyjournal"
 description = "Open interactive lazyjournal TUI (read-only)"
 command = "if command -v lazyjournal >/dev/null 2>&1; then exec lazyjournal; else printf 'lazyjournal not installed\\n' >&2; fi"
 mode = "execute"
+shell = "bash"
 
 [ui]
 preview_panel = { header = "Journals (read-only)" }

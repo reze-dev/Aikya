@@ -22,8 +22,10 @@ ctrl-up = "actions:goto_parent_dir"
 description = "Open selected file in managed or local Neovim"
 command = 'h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" files-edit {split:\t:0}'
 mode = "execute"
+shell = "bash"
 
 [actions.goto_parent_dir]
 description = "Re-open tv files in the parent directory"
 command = "tv files .."
 mode = "execute"
+shell = "bash"

@@ -19,12 +19,14 @@ import json
 import os
 import pty
 import select
+import shlex
 import shutil
 import stat
 import subprocess
 import tempfile
 import termios
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -100,6 +102,37 @@ def _kill_proc(proc: subprocess.Popen[bytes] | subprocess.Popen[str]) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=3)
+
+
+def _popup_child_alive(srv_pid: int) -> bool:
+    """Return True while tmux srv_pid still owns a display-popup child process."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return False
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat_txt = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            rparen = stat_txt.rfind(")")
+            if rparen == -1:
+                continue
+            fields = stat_txt[rparen + 2 :].split()
+            if len(fields) < 2 or int(fields[1]) != srv_pid:
+                continue
+            raw_env = (entry / "environ").read_bytes()
+            raw_cmd = (entry / "cmdline").read_bytes()
+            cmd_args = [a for a in raw_cmd.split(b"\x00") if a]
+            is_popup_shell = (
+                len(cmd_args) >= 3
+                and cmd_args[1] == b"-c"
+                and b"AIKYA_IN_POPUP=1" in cmd_args[2].split()
+            )
+            if b"AIKYA_IN_POPUP=1" in raw_env.split(b"\x00") or is_popup_shell:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _nvim_list_bufs_over_rpc(sock: Path, env: dict[str, str]) -> list[str]:
@@ -345,6 +378,537 @@ class TestTelevisionAndPopup(unittest.TestCase):
         r_miss = subprocess.run([str(TV_POPUP)], env=miss_env, capture_output=True, text=True, timeout=10)
         self.assertEqual(r_miss.returncode, 0, msg=r_miss.stderr)
         self.assertIn("not installed", r_miss.stderr.lower())
+
+    def test_01c_popup_opens_nvim_in_fullscreen_window_not_popup(self) -> None:
+        td = self.enterContext(tempfile.TemporaryDirectory(prefix="ak-popnv-", ignore_cleanup_errors=True))
+        base = Path(td)
+        env = _isolated_env(base)
+        self.addCleanup(_kill_tmux, base / "tmx", env)
+
+        proj = base / "proj"
+        proj.mkdir()
+        pwn_marker = proj / "PWN"
+        tricky_file = proj / "it's $(touch PWN).txt"
+        tricky_file.write_text("popup-test-content\n", encoding="utf-8")
+        second_file = proj / "second file.txt"
+        second_file.write_text("managed-content\n", encoding="utf-8")
+
+        stub_dir = base / "stubbin"
+        stub_dir.mkdir()
+        nvim_log = base / "nvim_calls.jsonl"
+        real_nvim = shutil.which("nvim", path=env["PATH"])
+        self.assertIsNotNone(real_nvim)
+        nvim_stub = stub_dir / "nvim"
+        nvim_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "if '--headless' in sys.argv:\n"
+            f"    os.execv({real_nvim!r}, [{real_nvim!r}, *sys.argv[1:]])\n"
+            f"with open({str(nvim_log)!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'argv': sys.argv[1:], 'pane': os.environ.get('TMUX_PANE', ''), 'in_popup': os.environ.get('AIKYA_IN_POPUP', '')}) + '\\n')\n"
+            "time.sleep(10)\n",
+            encoding="utf-8",
+        )
+        os.chmod(nvim_stub, 0o755)
+
+        tv_stub = stub_dir / "tv"
+        tv_stub.write_text(
+            f"#!/usr/bin/env bash\nprintf '%s\\n' {shlex.quote(str(tricky_file))}\n",
+            encoding="utf-8",
+        )
+        os.chmod(tv_stub, 0o755)
+
+        fzf_stub = stub_dir / "fzf"
+        fzf_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "if '--read0' in sys.argv:\n"
+            f"    sys.stdout.buffer.write({str(tricky_file.resolve()).encode('utf-8')!r} + b'\\x00')\n"
+            "else:\n"
+            "    sys.stdout.write('file\\tFind a file\\n')\n",
+            encoding="utf-8",
+        )
+        os.chmod(fzf_stub, 0o755)
+
+        srv_env = env.copy()
+        srv_env["TMUX_CONF"] = str(TMUX_DIR)
+        srv_env["PATH"] = f"{stub_dir}:{env['PATH']}"
+
+        subprocess.run(
+            ["tmux", "-f", str(TMUX_CONF), "new-session", "-d", "-s", "popS", "-n", "work", "-c", str(base), "sleep 60"],
+            env=srv_env,
+            check=True,
+            capture_output=True,
+        )
+        # Split so the active origin pane is %1 (in proj), proving unexpanded #{pane_id} is resolved to the active pane.
+        origin_pane = subprocess.run(
+            ["tmux", "split-window", "-P", "-F", "#{pane_id}", "-t", "=popS:work", "-c", str(proj), "sleep 60"],
+            env=srv_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertNotEqual(origin_pane, "%0")
+
+        key_t = subprocess.run(
+            ["tmux", "list-keys", "-T", "prefix", "T"],
+            env=srv_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        key_dot = subprocess.run(
+            ["tmux", "list-keys", "-T", "prefix", "."],
+            env=srv_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("AIKYA_IN_POPUP=1", key_t)
+        self.assertIn("AIKYA_IN_POPUP=1", key_dot)
+
+        def read_calls() -> list[dict]:
+            if not nvim_log.exists():
+                return []
+            return [json.loads(ln) for ln in nvim_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+        def wait_for(pred, timeout: float = 6.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                _drain_pty(mfd, 0.08)
+                val = pred()
+                if val:
+                    return val
+            return None
+
+        def active_win() -> str:
+            return subprocess.run(
+                ["tmux", "display-message", "-p", "-t", "=popS:", "#{window_name}"],
+                env=srv_env,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        def list_wins() -> list[str]:
+            return subprocess.run(
+                ["tmux", "list-windows", "-t", "=popS", "-F", "#{window_name}"],
+                env=srv_env,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+
+        srv_pid = int(
+            subprocess.run(
+                ["tmux", "display-message", "-p", "-t", "=popS:", "#{pid}"],
+                env=srv_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+        )
+
+        def wait_popup_closed() -> None:
+            self.assertTrue(
+                wait_for(lambda: not _popup_child_alive(srv_pid)),
+                msg="display-popup child did not exit before sending tmux prefix",
+            )
+            # Force one tmux server event-loop round-trip after child exit so
+            # popup overlay teardown runs before the next prefix sequence.
+            subprocess.run(
+                ["tmux", "display-message", "-p", "-t", "=popS:", "#{pid}"],
+                env=srv_env,
+                capture_output=True,
+                check=True,
+            )
+            _drain_pty(mfd, 0.12)
+
+        proc, mfd = _spawn_pty_cmd(["tmux", "attach", "-t", "=popS"], cwd=proj, env=srv_env)
+        try:
+            self.assertTrue(
+                wait_for(
+                    lambda: "popS"
+                    in subprocess.run(
+                        ["tmux", "list-clients", "-F", "#{session_name}"],
+                        env=srv_env,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.splitlines()
+                )
+            )
+
+            # A. Prefix + T (tv-popup Enter) without Managed Editor opens full-screen nvim window
+            os.write(mfd, b"\x00T")
+            calls = wait_for(lambda: read_calls() if len(read_calls()) >= 1 and active_win() == "nvim" else None)
+            self.assertIsNotNone(calls, msg=f"wins={list_wins()} active={active_win()} calls={read_calls()}")
+            self.assertEqual(calls[0]["argv"], ["--", str(tricky_file.resolve())])
+            self.assertRegex(calls[0]["pane"], r"^%[0-9]+$")
+            self.assertNotEqual(calls[0]["pane"], origin_pane)
+            self.assertEqual(calls[0]["in_popup"], "")
+            self.assertNotIn("edit", list_wins())
+            self.assertFalse(pwn_marker.exists())
+
+            # Real tmux prefix (C-Space p) must work while nvim is running (not trapped in popup)
+            wait_popup_closed()
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"), msg=f"active={active_win()} wins={list_wins()}")
+            subprocess.run(["tmux", "kill-window", "-t", "=popS:nvim"], env=srv_env, check=True)
+
+            # B. Prefix + . (palette -> file) without Managed Editor opens full-screen nvim window
+            os.write(mfd, b"\x00.")
+            calls = wait_for(lambda: read_calls() if len(read_calls()) >= 2 and active_win() == "nvim" else None)
+            self.assertIsNotNone(calls, msg=f"wins={list_wins()} active={active_win()} calls={read_calls()}")
+            self.assertEqual(calls[1]["argv"], ["--", str(tricky_file.resolve())])
+            self.assertNotIn("edit", list_wins())
+            wait_popup_closed()
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"), msg=f"active={active_win()} wins={list_wins()}")
+            subprocess.run(["tmux", "kill-window", "-t", "=popS:nvim"], env=srv_env, check=True)
+
+            # C. tv Ctrl-e path (AIKYA_CLOSE_POPUP=1) + no --pane (docs.toml style) + line/col jump
+            close_marker = base / "tv_after_close"
+            tv_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                f"test \"${{AIKYA_CLOSE_POPUP:-}}\" = \"1\" || exit 42\n"
+                f"\"{EDITOR}\" --focus --line 12 --column 5 -- {shlex.quote(str(tricky_file))}\n"
+                "sleep 10\n"
+                f"echo leaked > {shlex.quote(str(close_marker))}\n",
+                encoding="utf-8",
+            )
+            os.chmod(tv_stub, 0o755)
+            os.write(mfd, b"\x00T")
+            calls = wait_for(lambda: read_calls() if len(read_calls()) >= 3 and active_win() == "nvim" else None)
+            self.assertIsNotNone(calls, msg=f"wins={list_wins()} active={active_win()} calls={read_calls()}")
+            self.assertEqual(calls[2]["argv"], ["+call cursor(12,5)", "--", str(tricky_file.resolve())])
+            self.assertNotIn("edit", list_wins())
+            # Popup closed cleanly: tmux prefix switches windows and tv-out.* temp files were cleaned up
+            wait_popup_closed()
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"), msg=f"active={active_win()} wins={list_wins()}")
+            time.sleep(0.2)
+            self.assertFalse(close_marker.exists())
+            leaked_out = list((Path(env["XDG_RUNTIME_DIR"]) / "ak").glob("tv-out.*"))
+            self.assertEqual(leaked_out, [])
+            subprocess.run(["tmux", "kill-window", "-t", "=popS:nvim"], env=srv_env, check=True)
+
+            # D. With a live Managed Editor (real nvim), Prefix + T still routes into `edit` (no `nvim` window)
+            subprocess.run(
+                [str(EDITOR), "--create", "--session-name", "popS", "--cwd", str(proj)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            meta_txt = subprocess.run(
+                [str(EDITOR), "--print-metadata", "--session-name", "popS"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            sock_p = Path(dict(ln.split("=", 1) for ln in meta_txt.splitlines() if "=" in ln)["socket"])
+            tv_stub.write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\\n' {shlex.quote(str(second_file))}\n",
+                encoding="utf-8",
+            )
+            os.chmod(tv_stub, 0o755)
+            os.write(mfd, b"\x00T")
+            self.assertTrue(
+                wait_for(lambda: active_win() == "edit" and str(second_file.resolve()) in _nvim_list_bufs_over_rpc(sock_p, env)),
+                msg=f"wins={list_wins()} active={active_win()}",
+            )
+            self.assertNotIn("nvim", list_wins())
+            wait_popup_closed()
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"))
+
+            # E. With a live Managed Editor, tv Ctrl-e via aikya-tv closes the popup cleanly
+            third_file = proj / "third file.txt"
+            third_file.write_text("ctrl-e-content\n", encoding="utf-8")
+            aikya_tv = SCRIPTS / "aikya-tv"
+            tv_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                f"id=\"$(\"{aikya_tv}\" files-source default | awk -F '\\t' '$2 == \"third file.txt\" {{print $1; exit}}')\"\n"
+                "test -n \"$id\" || exit 43\n"
+                f"\"{aikya_tv}\" files-edit \"$id\"\n"
+                "sleep 10\n"
+                f"echo leaked > {shlex.quote(str(close_marker))}\n",
+                encoding="utf-8",
+            )
+            os.chmod(tv_stub, 0o755)
+            os.write(mfd, b"\x00T")
+            self.assertTrue(
+                wait_for(lambda: active_win() == "edit" and str(third_file.resolve()) in _nvim_list_bufs_over_rpc(sock_p, env)),
+                msg=f"wins={list_wins()} active={active_win()}",
+            )
+            self.assertNotIn("nvim", list_wins())
+            wait_popup_closed()
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"))
+            time.sleep(0.2)
+            self.assertFalse(close_marker.exists())
+        finally:
+            os.close(mfd)
+            _kill_proc(proc)
+
+    def test_01d_real_tv_ctrl_e_under_fish_opens_fullscreen_nvim(self) -> None:
+        if not shutil.which("tv") or not shutil.which("fish"):
+            self.skipTest("tv or fish binary not installed")
+        td = self.enterContext(tempfile.TemporaryDirectory(prefix="ak-realtv-", ignore_cleanup_errors=True))
+        base = Path(td)
+        env = _isolated_env(base)
+        self.addCleanup(_kill_tmux, base / "tmx", env)
+
+        proj = base / "proj"
+        proj.mkdir()
+        alpha = proj / "alpha.txt"
+        alpha.write_text("hello world\nneedle line\n", encoding="utf-8")
+        (Path(env["XDG_CONFIG_HOME"]) / "television").symlink_to(REPO_ROOT / "television")
+
+        stub_dir = base / "stubbin"
+        stub_dir.mkdir()
+        nvim_log = base / "nvim_calls.jsonl"
+        real_nvim = shutil.which("nvim", path=env["PATH"])
+        self.assertIsNotNone(real_nvim)
+        nvim_stub = stub_dir / "nvim"
+        nvim_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "if '--headless' in sys.argv:\n"
+            f"    os.execv({real_nvim!r}, [{real_nvim!r}, *sys.argv[1:]])\n"
+            f"with open({str(nvim_log)!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(json.dumps({'argv': sys.argv[1:], 'pane': os.environ.get('TMUX_PANE', ''), 'shell': os.environ.get('SHELL', '')}) + '\\n')\n"
+            "time.sleep(10)\n",
+            encoding="utf-8",
+        )
+        os.chmod(nvim_stub, 0o755)
+
+        fish_bin = shutil.which("fish", path=env["PATH"])
+        assert fish_bin is not None
+        srv_env = env.copy()
+        srv_env["SHELL"] = fish_bin
+        srv_env["PATH"] = f"{stub_dir}:{env['PATH']}"
+
+        subprocess.run(
+            ["tmux", "-f", str(TMUX_CONF), "new-session", "-d", "-s", "rtv", "-n", "work", "-c", str(proj), "sleep 60"],
+            env=srv_env,
+            check=True,
+            capture_output=True,
+        )
+
+        def read_calls() -> list[dict]:
+            if not nvim_log.exists():
+                return []
+            return [json.loads(ln) for ln in nvim_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+        def wait_for(pred, timeout: float = 6.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                _drain_pty(mfd, 0.08)
+                val = pred()
+                if val:
+                    return val
+            return None
+
+        def active_win() -> str:
+            return subprocess.run(
+                ["tmux", "display-message", "-p", "-t", "=rtv:", "#{window_name}"],
+                env=srv_env,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        proc, mfd = _spawn_pty_cmd(["tmux", "attach", "-t", "=rtv"], cwd=proj, env=srv_env)
+        try:
+            self.assertTrue(
+                wait_for(
+                    lambda: "rtv"
+                    in subprocess.run(
+                        ["tmux", "list-clients", "-F", "#{session_name}"],
+                        env=srv_env,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.splitlines()
+                )
+            )
+            os.write(mfd, b"\x00T")
+            time.sleep(0.9)
+            _drain_pty(mfd, 0.15)
+            os.write(mfd, b"alpha")
+            time.sleep(0.45)
+            _drain_pty(mfd, 0.1)
+            os.write(mfd, b"\x05")  # Ctrl-e triggers [actions.edit] under Fish default-shell
+            calls = wait_for(lambda: read_calls() if len(read_calls()) >= 1 and active_win() == "nvim" else None)
+            self.assertIsNotNone(calls, msg=f"active={active_win()} calls={read_calls()}")
+            self.assertEqual(calls[0]["argv"], ["--", str(alpha.resolve())])
+            self.assertEqual(calls[0]["shell"], fish_bin)
+            srv_pid = int(
+                subprocess.run(
+                    ["tmux", "display-message", "-p", "-t", "=rtv:", "#{pid}"],
+                    env=srv_env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+            )
+            self.assertTrue(
+                wait_for(lambda: not _popup_child_alive(srv_pid)),
+                msg="display-popup child did not exit before sending tmux prefix",
+            )
+            subprocess.run(
+                ["tmux", "display-message", "-p", "-t", "=rtv:", "#{pid}"],
+                env=srv_env,
+                capture_output=True,
+                check=True,
+            )
+            _drain_pty(mfd, 0.12)
+            os.write(mfd, b"\x00p")
+            self.assertTrue(wait_for(lambda: active_win() == "work"))
+            leaked_out = list((Path(env["XDG_RUNTIME_DIR"]) / "ak").glob("tv-out.*"))
+            self.assertEqual(leaked_out, [])
+        finally:
+            os.close(mfd)
+            _kill_proc(proc)
+
+    def test_01e_git_repos_strips_trailing_slash_and_cable_actions_use_bash(self) -> None:
+        # Every [actions.*] table in television/cable/*.toml must pin shell = "bash"
+        # so Fish default-shell cannot break action execution in tv 0.15.9.
+        action_count = 0
+        for cable_path in sorted(TV_CABLE.glob("*.toml")):
+            data = tomllib.loads(cable_path.read_text(encoding="utf-8"))
+            for act_name, act_spec in data.get("actions", {}).items():
+                action_count += 1
+                self.assertEqual(
+                    act_spec.get("shell"),
+                    "bash",
+                    msg=f"{cable_path.name} [actions.{act_name}] missing shell = 'bash'",
+                )
+        self.assertGreaterEqual(action_count, 21)
+
+        # git-repos source command must strip trailing slashes emitted by fd (e.g. /repo/.git/)
+        # while still classifying linked worktrees (.git file) as [worktree].
+        td = self.enterContext(tempfile.TemporaryDirectory(prefix="ak-gitrepos-", ignore_cleanup_errors=True))
+        base = Path(td)
+        env = _isolated_env(base)
+        roots = base / "roots"
+        repo = roots / "my-repo"
+        wt = roots / "my-wt"
+        (repo / ".git").mkdir(parents=True)
+        wt.mkdir(parents=True)
+        (wt / ".git").write_text("gitdir: ../my-repo/.git/worktrees/my-wt\n", encoding="utf-8")
+
+        git_repos = tomllib.loads((TV_CABLE / "git-repos.toml").read_text(encoding="utf-8"))
+        src_cmd = git_repos["source"]["command"]
+        run_env = env.copy()
+        run_env["TMUX_PROJECT_DIRS"] = f"{roots}/"
+        r = subprocess.run(["bash", "-c", src_cmd], env=run_env, capture_output=True, text=True, check=True, timeout=10)
+        lines = sorted(ln for ln in r.stdout.splitlines() if ln.strip())
+        self.assertEqual(
+            lines,
+            sorted([f"[repo]\t{repo}", f"[worktree]\t{wt}"]),
+            msg=f"unexpected git-repos output: {r.stdout!r}",
+        )
+        # Also verify fallback find path (without fd on PATH)
+        nofd_bin = base / "nofdbin"
+        nofd_bin.mkdir()
+        for tool in ("bash", "sh", "find", "sed", "awk"):
+            src = shutil.which(tool)
+            if src:
+                (nofd_bin / tool).symlink_to(src)
+        nofd_env = run_env.copy()
+        nofd_env["PATH"] = str(nofd_bin)
+        r_find = subprocess.run(["bash", "-c", src_cmd], env=nofd_env, capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(
+            sorted(ln for ln in r_find.stdout.splitlines() if ln.strip()),
+            sorted([f"[repo]\t{repo}", f"[worktree]\t{wt}"]),
+            msg=f"unexpected git-repos find output: {r_find.stdout!r}",
+        )
+        # Double trailing slashes and duplicate mixed roots must normalize & deduplicate cleanly.
+        dup_env = run_env.copy()
+        dup_env["TMUX_PROJECT_DIRS"] = f"{roots}:{roots}//"
+        r_dup = subprocess.run(["bash", "-c", src_cmd], env=dup_env, capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(
+            sorted(ln for ln in r_dup.stdout.splitlines() if ln.strip()),
+            sorted([f"[repo]\t{repo}", f"[worktree]\t{wt}"]),
+            msg=f"unexpected git-repos dup fd output: {r_dup.stdout!r}",
+        )
+        dup_nofd_env = nofd_env.copy()
+        dup_nofd_env["TMUX_PROJECT_DIRS"] = f"{roots}:{roots}//"
+        r_dup_find = subprocess.run(["bash", "-c", src_cmd], env=dup_nofd_env, capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(
+            sorted(ln for ln in r_dup_find.stdout.splitlines() if ln.strip()),
+            sorted([f"[repo]\t{repo}", f"[worktree]\t{wt}"]),
+            msg=f"unexpected git-repos dup find output: {r_dup_find.stdout!r}",
+        )
+
+        # Ensure _popup_child_alive does not false-positive on a child whose cmdline mentions "palette".
+        decoy = subprocess.Popen(
+            ["python3", "-c", "import time; time.sleep(5)", str(base / "palette.txt")],
+            env={k: v for k, v in env.items() if k != "AIKYA_IN_POPUP"},
+        )
+        try:
+            self.assertFalse(_popup_child_alive(os.getpid()))
+        finally:
+            _kill_proc(decoy)
+
+        # Verify real tv git-repos [preview] and [actions.edit] under Fish handle spaces,
+        # single quotes, and shell metacharacters verbatim without executing injected commands.
+        tv_bin = shutil.which("tv")
+        fish_bin = shutil.which("fish")
+        if tv_bin and fish_bin:
+            evil_repo = roots / "x'; touch PWN; echo '"
+            quote_repo = roots / "it's a repo"
+            space_repo = roots / "space repo"
+            for rdir in (evil_repo, quote_repo, space_repo):
+                (rdir / ".git").mkdir(parents=True)
+            pwn_marker = base / "PWN"
+            tcfg = base / "tmux"
+            (tcfg / "scripts").mkdir(parents=True)
+            ed_log = base / "ed_calls.jsonl"
+            ed_stub = tcfg / "scripts" / "editor"
+            ed_stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                f"with open({str(ed_log)!r}, 'a', encoding='utf-8') as f:\n"
+                "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+                encoding="utf-8",
+            )
+            os.chmod(ed_stub, 0o755)
+            tv_env = env.copy()
+            tv_env["SHELL"] = fish_bin
+            tv_env["TMUX_CONF"] = str(tcfg)
+            tv_env["TMUX_PROJECT_DIRS"] = f"{roots}/"
+            for query, expected_dir in (
+                (b"touch PWN", evil_repo),
+                (b"it's", quote_repo),
+                (b"space repo", space_repo),
+            ):
+                ed_log.write_text("", encoding="utf-8")
+                proc, mfd = _spawn_pty_cmd(
+                    [
+                        tv_bin,
+                        "--config-file",
+                        str(REPO_ROOT / "television" / "config.toml"),
+                        "--cable-dir",
+                        str(TV_CABLE),
+                        "git-repos",
+                    ],
+                    cwd=base,
+                    env=tv_env,
+                )
+                try:
+                    _drain_pty(mfd, 0.7)
+                    os.write(mfd, query)
+                    _drain_pty(mfd, 0.45)
+                    os.write(mfd, b"\x05")
+                    _drain_pty(mfd, 0.5)
+                    if proc.poll() is None:
+                        os.write(mfd, b"\x1b")
+                        _drain_pty(mfd, 0.25)
+                finally:
+                    os.close(mfd)
+                    _kill_proc(proc)
+                got = [json.loads(ln) for ln in ed_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                self.assertFalse(pwn_marker.exists(), msg=f"command injection executed for query={query!r}")
+                self.assertEqual(got, [["--focus", "--", str(expected_dir)]], msg=f"query={query!r} got={got!r}")
 
 
 class TestManagedEditorAndRouting(unittest.TestCase):

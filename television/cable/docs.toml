@@ -16,8 +16,10 @@ ctrl-g = "actions:glow"
 description = "Open selected doc in managed or local Neovim"
 command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
 mode = "execute"
+shell = "bash"
 
 [actions.glow]
 description = "Open selected doc in fullscreen glow pager (or less)"
 command = "if command -v glow >/dev/null 2>&1; then exec glow -s \"${GLOW_STYLE:-dark}\" -p -- '{}'; elif command -v less >/dev/null 2>&1; then exec less -- '{}'; else exec cat -- '{}'; fi"
 mode = "execute"
+shell = "bash"

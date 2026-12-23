@@ -23,11 +23,13 @@ ctrl-e = "actions:open-files"
 description = "Start work on the selected issue (aikya work start)"
 command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issue-start {split:\t:0}'''
 mode = "execute"
+shell = "bash"
 
 [actions.open-files]
 description = "Open issue-linked files in Managed Neovim"
 command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" issue-files {split:\t:0}'''
 mode = "execute"
+shell = "bash"
 
 [ui]
 preview_panel = { header = "{split:\t:1} [{split:\t:3}]" }

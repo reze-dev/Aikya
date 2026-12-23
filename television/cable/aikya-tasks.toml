@@ -18,6 +18,7 @@ ctrl-r = "actions:run"
 description = "Execute selected task via aikya run"
 command = '''h="${TMUX_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux}/scripts/aikya-tv"; [ -x "$h" ] && exec "$h" task-run {split:\t:0}'''
 mode = "execute"
+shell = "bash"
 
 [ui]
 preview_panel = { header = "Task {split:\t:1}:{split:\t:2}" }

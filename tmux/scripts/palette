@@ -22,12 +22,22 @@ have() { command -v "$1" >/dev/null 2>&1; }
 mode="${1:-menu}"
 [[ "$mode" == --* ]] && mode=menu
 
-# Explicit origin only. Never ask tmux for the "active" pane.
+# Explicit origin only outside popups; inside display-popup, tmux leaves
+# #{pane_id} unexpanded in the shell command, so resolve and pin it at entry.
 pane="${PALETTE_PANE:-${TMUX_ORIGIN_PANE:-}}"
 if [[ -z "$pane" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
   pane="$TMUX_PANE"
 fi
-[[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+pane="$(integration_popup_origin_pane "$pane" || true)"
+if [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" ]]; then
+  if [[ -n "$pane" ]]; then
+    export PALETTE_PANE="$pane" TMUX_ORIGIN_PANE="$pane"
+  fi
+  popup_client="$(integration_popup_client_tty || true)"
+  if [[ -n "$popup_client" ]]; then
+    export AIKYA_POPUP_CLIENT="$popup_client"
+  fi
+fi
 cwd="$PWD"
 if [[ -n "$pane" ]]; then
   resolved="$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)"

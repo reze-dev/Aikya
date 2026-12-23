@@ -294,6 +294,7 @@ ctrl-l = "actions:logs"
 [actions.logs]
 description = "Stream read-only pod logs in pinned context/namespace"
 mode = "execute"
+shell = "bash"
 command = '''sh -c '
 kind="$1"; ctx="$2"; ns="$3"; name="$4"
 [ "$kind" = "pod" ] || exit 0

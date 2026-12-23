@@ -1,17 +1,19 @@
 # AIKYA Phase C3 Live Verification and Dogfooding Log
 
-Date: `2026-12-22`. Host: `Makima` (`NixOS`, `x86_64-linux`, `flake`: `github:reze-dev/Aikya/b124352`).
+Date: `2026-12-22` (post-`720d5d3` re-run). Host: `Makima` (`NixOS`, `x86_64-linux`, `flake`: `github:reze-dev/Aikya/720d5d3`).
 
 ## 1. Live Host Health Summary
 
-- `which aikya`: `/etc/profiles/per-user/reze/bin/aikya` (`aikya 0.1.0`, wrapped from `/nix/store/hxw27xxwgrwxnkp2ykvfn0z7j1h71n15-aikya-0.1.0/bin/.aikya-wrapped`).
-- `aikya doctor` and `aikya --json doctor`: exit `0`, `healthy: true`, `deployment: Nix`, `runtime_root: /run/user/1000/ak` (`sun_path_ok=true`, `56` bytes).
-- Live tools present from Nix store: `git 2.56.1`, `tmux 3.8`, `nvim 0.13.0` (`~/Michi/modules/nvf`), `fish 4.9.3`, `tv 0.15.9`, `fzf 0.76.0`, `fd 10.5.2`, `zoxide 0.11.0`, `rg`, `eza`, `jq`, `cargo 1.100.1`, `zig 0.17.1`, `go 1.27.4`, `xmake 3.1.3`, `uv 0.13.13`, `kubectl 1.37.4`, `helm`, `k9s`, `glow 3.1.0`, `bat 0.27.0`, `delta 0.23.0`, `difft`, `tldr`, `superfile v1.6.0`.
+- `which aikya`: `/etc/profiles/per-user/reze/bin/aikya` (`aikya 0.1.0`, store path `/nix/store/bv154mng6aixxm1k59y93kzi98hpfc5j-aikya-0.1.0/bin/aikya`).
+- `aikya doctor` and `aikya --json doctor`: exit `0`, `healthy: true`, `deployment: Nix`, `runtime_root: /run/user/1000/ak` (`sun_path_ok=true`, `active_editors=0`, `stale_editors=0`).
+- `registry.db`: `/home/reze/.local/state/aikya/registry.db` (`exists=true`, `readable=true`, `projects=0`, `missing_roots=0`).
+- Live tools present from Nix store: `git 2.56.1`, `tmux 3.8`, `nvim 0.13.0` (`~/Michi/modules/nvf`), `fish 4.9.3`, `tv 0.15.9`, `fzf 0.76.0`, `fd 10.5.2`, `zoxide 0.11.0`, `cargo 1.100.1`, `zig 0.17.1`, `go 1.27.4`, `xmake 3.1.3`, `uv 0.13.13`, `kubectl 1.37.4`, `glow 3.1.0`, `bat 0.27.0`, `delta 0.23.0`, and `spf` → `/etc/profiles/per-user/reze/bin/superfile` (`superfile version v1.6.0`).
 - Optional tools absent and reported cleanly as degraded: `oc`, `podman`, `terraform`, `gh`.
 - `aikya-keybinds-check --check --verify-configs`: exit `0` (`194 bindings validated across 7 layers`, `0` collisions, `0` unresolved shadows).
 - `tv list-channels`: `33` channels live, including `aikya-issues`, `aikya-milestones`, `aikya-projects`, and `aikya-tasks`.
-- Live `~/.config/tmux/tmux.conf` on private socket: `Prefix + A` (`aikya-hub`), `Prefix + E` (`editor`), and `Prefix + T` (`tv-popup`) are bound. Status line has `0` `#(...)` shell polls.
-- Fish interactive check (`fish -i -c`): `fish-ok`, `dev-ok`, `palette-ok`, `PROMPT_FN=yes`, zero errors.
+- Live `~/.config/tmux/tmux.conf` on private socket: `Prefix + A` (`aikya-hub`), `Prefix + E` (`editor`), `Prefix + T` (`tv-popup`), and `Prefix + e` (`spf-route`) are bound. Status line has `0` `#(...)` shell polls.
+- Fish interactive check (`fish -i -c`): `fish-ok`, `dev-ok`, `palette-ok`, `spf-fn-ok`, `PROMPT_FN=yes`, zero errors.
+- Live `bash ~/.config/tmux/scripts/spf-cd`: exit `0`.
 - Mutable state stays outside `/nix/store`:
   - `~/.config/tmux/themes/active.theme` (regular writable file, `-rw-r--r--`).
   - `~/.local/state/aikya/registry.db` (mode `0600` inside `0700` dir).
@@ -23,10 +25,10 @@ Measured on `Makima` with the live Nix-built `aikya 0.1.0` binary (`20` runs aft
 
 | Operation | Min (`ms`) | Median (`ms`) | Mean (`ms`) | p95 (`ms`) | Max (`ms`) | Target / Baseline | Result |
 |---|---:|---:|---:|---:|---:|---|---|
-| `aikya --version` | `2.295` | `4.942` | `4.256` | `5.888` | `5.899` | `< 10 ms` | PASS |
-| `aikya project status` | `3.422` | `3.969` | `4.715` | `7.815` | `8.286` | `< 10 ms` | PASS |
-| `aikya project inspect` | `24.609` | `25.058` | `25.256` | `26.216` | `27.970` | Recorded | MEASURED |
-| `nvim --headless --startuptime ... +qa` (`Michi` NVF) | — | — | — | — | `186.090` | Distinct from `22.7 ms` Fedora standalone baseline in `docs/benchmarks.md` | MEASURED |
+| `aikya --version` | `2.863` | `6.378` | `5.702` | `6.543` | `6.558` | `< 10 ms` | PASS |
+| `aikya project status` | `3.508` | `8.260` | `6.661` | `9.019` | `9.106` | `< 10 ms` | PASS |
+| `aikya project inspect` | `24.887` | `28.937` | `28.051` | `29.294` | `29.362` | Recorded | MEASURED |
+| `nvim --headless --startuptime ... +qa` (`Michi` NVF) | — | — | — | — | `63.993` | Warm cache (`186.090 ms` cold; distinct from `22.7 ms` Fedora baseline) | MEASURED |
 
 ## 3. Automated Phase C3 Checklist Verification (Isolated Temp Fixtures)
 
@@ -41,13 +43,10 @@ Measured on `Makima` with the live Nix-built `aikya 0.1.0` binary (`20` runs aft
 
 ## 4. Real-World Bugs and UX Friction Found
 
-1. **P2 — `superfile` vs `spf` binary name mismatch on NixOS:**
-   - Nixpkgs `superfile v1.6.0` installs `/etc/profiles/per-user/reze/bin/superfile` without an `spf` symlink.
-   - `aikya doctor`, `fish/config.fish:195`, `tmux/scripts/spf-route:30`, `tmux/scripts/spf-cd:16`, and `tmux/scripts/healthcheck:28` only look for `spf`.
-   - Proposed fix: probe `spf` first and fall back to `superfile` across `doctor.rs`, Fish, and Tmux wrappers (plus add a regression test).
-2. **P3 — Stale test entries in live `~/.local/state/aikya/registry.db`:**
-   - `aikya --json doctor` reports `missing_roots`: `["/tmp/.tmpEPuHSs", "/tmp/.tmpoQEulo/failing rust"]` from an early `2026-12-18` test run.
-   - Proposed action: inspect and prune stale entries (or add a `project prune` command).
+1. **P2 — `superfile` vs `spf` binary name mismatch on NixOS (FIXED in `720d5d3`):**
+   - Verified live on `Makima`: `aikya doctor` reports `spf` → `/etc/profiles/per-user/reze/bin/superfile` (`superfile version v1.6.0`), Fish loads `function spf`, and `spf-cd` exits `0`.
+2. **P3 — Stale test entries in live `~/.local/state/aikya/registry.db` (FIXED):**
+   - Pruned both `/tmp/.tmp*` rows (`DELETED: 2`, `PRAGMA integrity_check: ok`). Live `aikya doctor` reports `projects=0`, `missing_roots=0`.
 3. **P3 — `rustup` default toolchain unset in fresh `$HOME`:**
    - Host `/run/current-system/sw/bin/cargo` is a `rustup` shim. When `HOME` has no `rustup` default toolchain, `aikya init --lang rust` forwards `rustup`'s error cleanly (`exit 1`).
 4. **Open Decision — `xmake` for C/C++:**

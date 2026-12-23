@@ -56,6 +56,7 @@ ctrl-s = "actions:connect"
 description = "Open plain isolated SSH session via tmux/ssh-window"
 command = "host='{}'; case \"$host\" in \"\"|-*|+*|*[*?!]*|*[[:space:]]*) printf 'ssh-hosts: refused unsafe SSH target\\n' >&2; exit 1 ;; esac; helper=\"${TMUX_CONF:-$HOME/.config/tmux}/ssh-window\"; if [ -x \"$helper\" ]; then exec \"$helper\" \"$host\"; elif command -v ssh >/dev/null 2>&1; then exec ssh -- \"$host\"; fi"
 mode = "execute"
+shell = "bash"
 
 [ui]
 preview_panel = { header = "SSH Host (plain remote session): {}" }

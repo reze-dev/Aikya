@@ -78,15 +78,32 @@ local_editor() {
     printf 'action=local\nfiles=%d\n' "${#files[@]}"
     exit 0
   fi
+  local -a nvim_cmd=()
   if ((${#files[@]})); then
     if ((line > 0)); then
       local c=$((col > 0 ? col : 1))
-      exec nvim "+call cursor(${line},${c})" -- "${files[@]}"
+      nvim_cmd=("+call cursor(${line},${c})" -- "${files[@]}")
+    else
+      nvim_cmd=(-- "${files[@]}")
     fi
-    exec nvim -- "${files[@]}"
-  else
-    exec nvim
   fi
+  # Inside a tmux display-popup, never trap Neovim in the floating overlay
+  # (where tmux forwards all keys including the prefix directly into nvim).
+  # Launch a normal full-screen tmux window instead without creating a Managed Editor.
+  if ((managed)) && [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" && -n "${session_id:-}" ]]; then
+    local nvim_bin
+    nvim_bin="$(command -v nvim 2>/dev/null || true)"
+    [[ -n "$nvim_bin" ]] || die "nvim is unavailable"
+    local -a win_args=(new-window -t "${session_id}:" -n nvim -c "$cwd")
+    ((focus)) || win_args+=(-d)
+    tmux "${win_args[@]}" -- "$nvim_bin" "${nvim_cmd[@]}" \
+      || die "cannot open nvim window in session $session_id"
+    if ((focus)) && [[ "${AIKYA_CLOSE_POPUP:-0}" == "1" ]]; then
+      integration_close_popup
+    fi
+    exit 0
+  fi
+  exec nvim "${nvim_cmd[@]}"
 }
 
 # --- Resolve an explicit, trusted target ---------------------------------
@@ -111,6 +128,17 @@ elif [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
   session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
   [[ -n "$session_id" ]] || die "pane not found: $pane"
   target_pane="$pane"
+elif [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" ]]; then
+  # Tmux omits TMUX_PANE and leaves #{pane_id} unexpanded inside display-popup;
+  # check explicit origin env first, then resolve the popup client's pane.
+  origin_pane="$(integration_popup_origin_pane "${TMUX_ORIGIN_PANE:-${PALETTE_PANE:-${SUPERFILE_ORIGIN_PANE:-}}}" || true)"
+  if [[ "$origin_pane" =~ ^%[0-9]+$ ]]; then
+    managed=1
+    pane="$origin_pane"
+    session_id="$(tmux display-message -p -t "$pane" '#{session_id}' 2>/dev/null || true)"
+    [[ -n "$session_id" ]] || die "pane not found: $pane"
+    target_pane="$pane"
+  fi
 fi
 
 if ((managed == 0)); then
@@ -227,7 +255,12 @@ if metadata_valid; then
         || die "failed to forward files to the live editor"
     fi
   fi
-  ((focus && dry_run == 0)) && focus_editor
+  if ((focus && dry_run == 0)); then
+    focus_editor
+    if [[ "${AIKYA_CLOSE_POPUP:-0}" == "1" ]]; then
+      integration_close_popup
+    fi
+  fi
   if ((want_meta || dry_run)); then
     if ((dry_run)); then
       printf 'action=reuse\n'

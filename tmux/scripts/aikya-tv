@@ -35,9 +35,7 @@ origin_pane() {
   if [[ -z "$p" && -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then
     p="$TMUX_PANE"
   fi
-  if [[ "$p" =~ ^%[0-9]+$ ]]; then
-    printf '%s' "$p"
-  fi
+  integration_popup_origin_pane "$p" || true
 }
 
 # Route files to Managed Editor (aikya editor open -> scripts/editor -> local nvim).
@@ -67,6 +65,9 @@ route_editor() {
     err_f="$(mktemp 2>/dev/null || true)"
     if aikya "${args[@]}" >/dev/null 2>"${err_f:-/dev/null}"; then
       [[ -n "$err_f" ]] && rm -f -- "$err_f"
+      if [[ "${AIKYA_CLOSE_POPUP:-0}" == "1" ]]; then
+        integration_close_popup
+      fi
       return 0
     else
       rc=$?

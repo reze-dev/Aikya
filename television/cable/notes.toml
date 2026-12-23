@@ -49,13 +49,16 @@ ctrl-o = "actions:obsidian"
 description = "Open selected note in managed or local Neovim"
 command = "helper=\"${TMUX_CONF:-$HOME/.config/tmux}/scripts/editor\"; if [ -x \"$helper\" ]; then exec \"$helper\" --focus -- '{}'; else exec nvim -- '{}'; fi"
 mode = "execute"
+shell = "bash"
 
 [actions.glow]
 description = "Open selected note in fullscreen glow pager (or less)"
 command = "if command -v glow >/dev/null 2>&1; then exec glow -s \"${GLOW_STYLE:-dark}\" -p -- '{}'; elif command -v less >/dev/null 2>&1; then exec less -- '{}'; else exec cat -- '{}'; fi"
 mode = "execute"
+shell = "bash"
 
 [actions.obsidian]
 description = "Open selected note in Obsidian (Flatpak or AIKYA_OBSIDIAN_CMD)"
 command = "uri=$(python3 -c 'import os,sys,urllib.parse; v=os.environ.get(\"AIKYA_OBSIDIAN_VAULT\",\"\"); q=\"obsidian://open?path=\"+urllib.parse.quote(os.path.realpath(sys.argv[1]), safe=\"/\"); print(q+(\"\" if not v else \"&vault=\"+urllib.parse.quote(v)))' '{}'); if [ -n \"${AIKYA_OBSIDIAN_CMD:-}\" ] && command -v \"$AIKYA_OBSIDIAN_CMD\" >/dev/null 2>&1; then exec \"$AIKYA_OBSIDIAN_CMD\" \"$uri\"; fi; if ! command -v flatpak >/dev/null 2>&1 || ! flatpak info md.obsidian.Obsidian >/dev/null 2>&1; then printf 'notes: flatpak or md.obsidian.Obsidian is not installed\\n' >&2; exit 1; fi; exec flatpak run md.obsidian.Obsidian \"$uri\""
 mode = "execute"
+shell = "bash"

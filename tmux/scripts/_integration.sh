@@ -148,3 +148,55 @@ integration_socket_nvim_pid() {
   [[ "$out" =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$out"
 }
+
+# Resolve the originating tmux pane when running inside a display-popup.
+# Tmux does not format-expand #{pane_id} in display-popup's shell command or
+# -e arguments, so fall back to display-message ONLY when AIKYA_IN_POPUP=1.
+integration_popup_origin_pane() {
+  local raw="${1:-}"
+  if [[ "$raw" =~ ^%[0-9]+$ ]]; then
+    printf '%s\n' "$raw"
+    return 0
+  fi
+  if [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" ]]; then
+    local resolved
+    resolved="$(tmux display-message -p '#{pane_id}' 2>/dev/null || true)"
+    if [[ "$resolved" =~ ^%[0-9]+$ ]]; then
+      printf '%s\n' "$resolved"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# Resolve the client tty for the active display-popup (only under AIKYA_IN_POPUP=1).
+integration_popup_client_tty() {
+  local raw="${AIKYA_POPUP_CLIENT:-}"
+  if [[ "$raw" =~ ^/[^[:space:]]+$ && "$raw" != *'#{'* ]]; then
+    printf '%s\n' "$raw"
+    return 0
+  fi
+  if [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" ]]; then
+    local resolved
+    resolved="$(tmux display-message -p '#{client_tty}' 2>/dev/null || true)"
+    if [[ "$resolved" =~ ^/[^[:space:]]+$ && "$resolved" != *'#{'* ]]; then
+      printf '%s\n' "$resolved"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# Close the active tmux display-popup when explicitly requested by a popup child
+# (e.g., tv `[actions.edit]`). Only runs when AIKYA_IN_POPUP=1 so standalone
+# terminal invocations never close an unrelated popup.
+integration_close_popup() {
+  [[ "${AIKYA_IN_POPUP:-0}" == "1" && -n "${TMUX:-}" ]] || return 0
+  local client_tty=""
+  client_tty="$(integration_popup_client_tty || true)"
+  if [[ -n "$client_tty" ]]; then
+    tmux display-popup -C -t "$client_tty" 2>/dev/null || true
+  else
+    tmux display-popup -C 2>/dev/null || true
+  fi
+}

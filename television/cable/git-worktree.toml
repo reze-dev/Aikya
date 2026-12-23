@@ -60,3 +60,4 @@ elif command -v nvim >/dev/null 2>&1; then
 fi
 '''
 mode = "execute"
+shell = "bash"
