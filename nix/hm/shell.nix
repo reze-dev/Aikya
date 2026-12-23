@@ -147,6 +147,9 @@ in
       {
         AIKYA_SHARE_DIR = "${cfg.package}/share/aikya";
       }
+      (lib.mkIf (!cfg.theme.starship.enable) {
+        AIKYA_MANAGE_STARSHIP = "0";
+      })
       (lib.mkIf (cfg.notes.enable && cfg.notes.vaults != [ ]) {
         NOTES_DIR = lib.head cfg.notes.vaults;
       })

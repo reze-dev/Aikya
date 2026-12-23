@@ -112,7 +112,9 @@ set -gx AIKYA_THEME_VARIANT dark
 set -gx TMUX_THEME_VARIANT dark
 set -gx BAT_THEME tmux-dark
 set -gx GLOW_STYLE "$cache/glow-style.json"
-set -gx STARSHIP_CONFIG "$cache/starship.toml"
+if test "\$AIKYA_MANAGE_STARSHIP" != "0"; and test -s "$cache/starship.toml"
+    set -gx STARSHIP_CONFIG "$cache/starship.toml"
+end
 set -g fish_color_normal e0def4
 set -g fish_color_command 9ccfd8 --bold
 set -g fish_color_keyword c4a7e7
@@ -152,7 +154,9 @@ set -gx AIKYA_THEME_VARIANT light
 set -gx TMUX_THEME_VARIANT light
 set -gx BAT_THEME tmux-light
 set -gx GLOW_STYLE "$cache/glow-style.json"
-set -gx STARSHIP_CONFIG "$cache/starship.toml"
+if test "\$AIKYA_MANAGE_STARSHIP" != "0"; and test -s "$cache/starship.toml"
+    set -gx STARSHIP_CONFIG "$cache/starship.toml"
+end
 set -g fish_color_normal 575279
 set -g fish_color_command 286983 --bold
 set -g fish_color_keyword 685282
@@ -204,17 +208,45 @@ fi
 
 if [[ -r "$starship_src" ]]; then
   awk -v pal="$STARSHIP_PALETTE" '
-    BEGIN { replaced = 0; has_dawn = 0 }
-    /^palette[[:space:]]*=/ && !replaced {
+    BEGIN { replaced = 0; has_dark = 0; has_dawn = 0; in_table = 0 }
+    /^palette[[:space:]]*=/ && !in_table && !replaced {
       print "palette = \"" pal "\""
       replaced = 1
       next
     }
+    /^\[/ {
+      if (!in_table && !replaced) {
+        print "palette = \"" pal "\""
+        print ""
+        replaced = 1
+      }
+      in_table = 1
+    }
+    /^\[palettes\.rose_pine\]/ { has_dark = 1 }
     /^\[palettes\.rose_pine_dawn\]/ { has_dawn = 1 }
     { print }
     END {
       if (!replaced) {
         print "palette = \"" pal "\""
+      }
+      if (!has_dark) {
+        print ""
+        print "[palettes.rose_pine]"
+        print "base = \"#191724\""
+        print "surface = \"#1f1d2e\""
+        print "overlay = \"#26233a\""
+        print "muted = \"#6e6a86\""
+        print "subtle = \"#908caa\""
+        print "text = \"#e0def4\""
+        print "love = \"#eb6f92\""
+        print "gold = \"#f6c177\""
+        print "rose = \"#ebbcba\""
+        print "pine = \"#31748f\""
+        print "foam = \"#9ccfd8\""
+        print "iris = \"#c4a7e7\""
+        print "highlight_low = \"#21202e\""
+        print "highlight_med = \"#403d52\""
+        print "highlight_high = \"#524f67\""
       }
       if (!has_dawn) {
         print ""
